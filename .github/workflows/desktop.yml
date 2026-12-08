@@ -29,7 +29,7 @@ jobs:
           - os: macos-15-intel
             platform: macos-x64
             bundle: dmg
-          - os: macos-15
+          - os: macos-26
             platform: macos-arm64
             bundle: dmg
           - os: ubuntu-22.04
