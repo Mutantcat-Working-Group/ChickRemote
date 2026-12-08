@@ -24,7 +24,9 @@ jobs:
           RUN_ID: ${{ inputs.run_id }}
         run: |
           mkdir -p artifacts
-          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'ChickReomte-*' --merge-multiple --dir artifacts
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'ChickReomte-*' --dir artifacts
+          cp artifacts/ChickReomte-*/* artifacts/
+          rm -rf artifacts/ChickReomte-*
 
       - name: Download existing draft assets
         env:
