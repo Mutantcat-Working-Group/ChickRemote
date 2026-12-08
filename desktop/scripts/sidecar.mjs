@@ -3,16 +3,12 @@ import { mkdirSync, readFileSync } from 'node:fs';
 import { dirname, resolve, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { materializeLinks } from './assets.mjs';
+import { sidecarConfig } from './sidecar-config.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const pkg = JSON.parse(readFileSync(join(root, 'desktop/package.json')));
 const target = process.env.TARGET_TRIPLE || /host: (.+)/.exec(execFileSync('rustc', ['-vV'], { encoding: 'utf8' }))[1];
-const windows = target.includes('windows');
-const arch = target.startsWith('aarch64') ? 'arm64' : 'amd64';
-const goos = windows ? 'windows' : target.includes('apple') ? 'darwin' : 'linux';
-// The aarch64 Go sidecar has no cgo sources. A static build keeps the AppImage
-// copy runnable when linuxdeploy rewrites RUNPATH for bundled ELF files.
-const cgoEnabled = goos === 'linux' && arch === 'arm64' ? '0' : '1';
+const { windows, arch, goos, cgoEnabled } = sidecarConfig(target);
 
 if (windows) {
   const entries = execFileSync('git', ['ls-files', '-s', '-z', 'html'], { cwd: root, encoding: 'utf8' });
