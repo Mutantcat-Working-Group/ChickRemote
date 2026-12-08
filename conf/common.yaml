@@ -1,4 +1,4 @@
-secret: 0123456789  # 启动前替换为带引号的强随机密钥，所有客户端与服务端保持一致
+secret: 0123456789  # 启动前替换为带引号的强随机密钥；生产环境推荐使用 server.yaml 的 client_secrets 为每个客户端独立配置
 link:
   read_timeout:  1s # 读取数据包超时时间
   write_timeout: 1s # 发送数据包超时时间

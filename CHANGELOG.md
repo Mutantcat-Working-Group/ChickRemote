@@ -2,6 +2,20 @@
 
 [中文 README](README.md) | [English README](README.en.md) | [当前部署指南](docs/startup.md)
 
+## 1.0.20261208
+
+- 修复 Linux ARM keycode 空映射，使用无 cgo 的 X11 keysym 表并覆盖 ASCII 与常用特殊键。
+- Unix 桌面端增加独立父进程心跳看门狗，父进程被强杀时清理 sidecar。
+- 桌面敏感文件在写入前强制为 0600；新增随机 dashboard token，并将会话面板 URL 绑定到该 token。
+- `build` 默认从 `desktop/package.json` 读取版本，CI 校验桌面、Cargo、Tauri 与 Go main 版本一致。
+- 发布文档与 CI 补齐六平台（含 Windows ARM64）、Linux ARM64、Go 1.26 最新补丁 / `govulncheck`、CodeQL Rust、签名与公证说明；Release 仅将最高版本标记为 `latest`。
+- 为修复当前 Go 安全公告，升级 `golang.org/x/net` 及关联模块，并将最低 Go 语言版本提升到 1.26。
+- `docker_build` 移除 TTY，要求 digest 固定的构建镜像，并从包版本和提交时间派生可复现构建参数。
+- 握手协议升级为 v2 challenge-response，绑定客户端身份、时间与随机 nonce；新增每客户端 `client_secrets` 和 `allowed_targets` ACL，严格限制 link 端点，并校验 link ID 以避免 code-server 工作目录路径遍历。**与旧客户端不兼容，升级需同步更新中继和所有客户端。**
+- Web 入口新增 token / Host / Origin / CSRF 防护、可选 pprof、HTTP 超时和会话配额；桌面端使用随机 token + 同源 cookie，Shell / VNC / code-server 会话空闲 30 分钟后关闭。
+- code-server 请求按 32KiB 分片并在受控端重组，增加 64MiB、并发和缓冲上限及写错误传播；workspace 使用独立数据目录，动态规则在最后一个 link 关闭后清理。
+- TLS 部分配置不再静默回退明文；客户端连接、TLS 握手和传输写入具有超时与错误传播。
+
 ## 1.0.20260920
 
 - 使用项目 `logo.png` 统一 Windows、macOS、Linux 应用图标及桌面界面 Logo。

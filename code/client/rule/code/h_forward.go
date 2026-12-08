@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	"github.com/gorilla/websocket"
-	"github.com/lwch/logging"
 	"org.mutantcat.chickreomte/code/client/conn"
 )
 
@@ -30,27 +29,21 @@ func (code *Code) Forward(conn *conn.Conn, w http.ResponseWriter, r *http.Reques
 
 	const argName = "chickreomte_connection_id"
 
-	if r.URL.Path == "/" && len(r.FormValue(argName)) == 0 {
-		var err error
-		id, err = code.new(conn)
-		if err != nil {
-			logging.Error("can not create workspace for [%s]: %v", code.Name, err)
-			http.Error(w, err.Error(), http.StatusBadGateway)
+	id = srcQuery.Get(argName)
+	if id == "" {
+		cookie, err := r.Cookie("__CHICKREOMTE_CONNECTION_ID__")
+		if err != nil || cookie.Value == "" {
+			http.Error(w, "workspace session required", http.StatusUnauthorized)
 			return
 		}
-		http.SetCookie(w, connectionCookie(r, id))
+		id = cookie.Value
+	}
+
+	if r.URL.Path == "/" && len(r.FormValue(argName)) == 0 {
 		srcQuery.Set(argName, id)
 		http.Redirect(w, r, srcPath+"?"+srcQuery.Encode(), http.StatusTemporaryRedirect)
 		return
 	}
-
-	cookie, err := r.Cookie("__CHICKREOMTE_CONNECTION_ID__")
-	if err != nil {
-		logging.Error("get connection id: %v", err)
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	id = cookie.Value
 
 	code.RLock()
 	workspace := code.workspace[id]
@@ -72,8 +65,9 @@ func connectionCookie(r *http.Request, id string) *http.Cookie {
 	return &http.Cookie{
 		Name:     "__CHICKREOMTE_CONNECTION_ID__",
 		Value:    id,
+		Path:     "/",
 		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
+		SameSite: http.SameSiteStrictMode,
 		// Direct local HTTP is supported; do not trust arbitrary forwarded headers.
 		Secure: r.TLS != nil,
 	}

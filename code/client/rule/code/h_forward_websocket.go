@@ -21,7 +21,7 @@ func (code *Code) handleWebsocket(workspace *Workspace, w http.ResponseWriter, r
 		return
 	}
 	defer workspace.closeMessage(reqID)
-	resp := workspace.onResponse(reqID)
+	resp := workspace.onResponseContext(r.Context(), reqID)
 	if resp == nil {
 		logging.Error("waiting for [%s] [%s] no response for websocket, request_id=%d",
 			workspace.id, workspace.name, reqID)
@@ -52,6 +52,8 @@ func (code *Code) handleWebsocket(workspace *Workspace, w http.ResponseWriter, r
 		return
 	}
 	defer local.Close()
+	stopKeepalive := keepWebsocketAlive(local, codeWSPingInterval, codeWSReadTimeout)
+	defer stopKeepalive()
 
 	var wg sync.WaitGroup
 

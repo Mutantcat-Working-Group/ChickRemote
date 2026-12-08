@@ -11,7 +11,7 @@
 ### 一、产品概述
 
 - 小鸡远程（ChickReomte）是一款**可私有化部署的远程主机管理工具**。通过 Go 中继服务和客户端，在浏览器中访问远程终端、桌面与 code-server 开发环境。
-- 当前版本 **1.0.20260920** 提供 Tauri 2 桌面客户端、命令行客户端和 Web 管理界面。桌面安装包内置 Go 客户端，无需另行安装 Go、Rust 或 Node.js。
+- 当前版本 **1.0.20261208** 提供 Tauri 2 桌面客户端、命令行客户端和 Web 管理界面。桌面安装包内置 Go 客户端，无需另行安装 Go、Rust 或 Node.js。
 - 客户端同时支持控制端与受控端两种角色，通过配置区分；部署灵活，数据不经过第三方服务。
 - **发行方** 由异猫工作群（mutantcat.org）发行，GitHub: https://github.com/Mutantcat-Working-Group
 
@@ -58,7 +58,7 @@
 
 #### 平台与已知限制
 
-- 项目包含 Linux、Windows、macOS 实现，但能力不完全一致；现有 VNC 后端不支持 Windows / Linux ARM。
+- 项目包含 Linux、Windows、macOS 实现，但能力不完全一致；Windows VNC 后端仍不受支持。Linux ARM64 AppImage 使用 `CGO_ENABLED=0` 的纯 Go X11 实现，已覆盖 ASCII 与常用特殊键，真实硬件和图形会话兼容性仍需验证。
 - **macOS**：本地维护的 MIT 截图库补丁使用 ScreenCaptureKit，兼容新 SDK，要求 macOS 14+。支持 Intel 和 Apple Silicon。
 - **Windows**：Web 资源目录使用符号链接。检出时需保留链接，或将链接替换为其指向的实际文件 / 目录。
 - **code-server**：需在受控端安装并加入 `PATH`，不会随本项目自动安装。
@@ -74,6 +74,7 @@
 | macOS | Apple Silicon / ARM64 | `.dmg` | macOS 14+，ad-hoc 签名 |
 | macOS | Intel / x64 | `.dmg` | macOS 14+，ad-hoc 签名 |
 | Linux | x64 | `.AppImage` | 可执行权限、FUSE 2；远程桌面使用 X11 |
+| Linux | ARM64 | `.AppImage` | 纯 Go sidecar（无 cgo）；远程桌面使用 X11，建议先做硬件验证 |
 
 桌面安装包内置 Go 客户端，不需要另外安装 Go、Rust 或 Node.js。Release 中附带 `SHA256SUMS.txt`，可用来核对下载内容。
 
@@ -83,13 +84,13 @@
 - Windows 也可能出现 SmartScreen 提示。
 - Linux 远程桌面使用 X11，需要对应的系统权限。
 
-安装包由原生 runner 构建，并通过安装启动检查、macOS ad-hoc 签名与 SHA-256 校验后发布。推送以 `v` 开头的版本标签即由 GitHub Actions 自动打包并上传到 Release，手动运行工作流只产出 CI 制品，不发布版本。
+安装包由六个平台的原生 runner 构建，并通过安装启动检查、macOS ad-hoc 签名与 SHA-256 校验后发布。推送以 `v` 开头的版本标签即由 GitHub Actions 自动打包并上传到 Release；只有最高版本标签会标记为 `latest`，旧版本标签不会抢回该标记。手动运行工作流只产出 CI 制品，不发布版本。
 
 ### 五、快速上手
 
 #### 1. 启动桌面客户端
 
-启动桌面应用，填写本机 ID、中继地址、共享密钥和可选的目标 ID，然后启动客户端并打开会话面板。受控端可将目标 ID 留空。需要先部署中继；桌面端不内置公共中继。默认启用 TLS，必须与中继配置匹配。macOS 受控端需要屏幕录制和辅助功能权限。
+启动桌面应用，填写本机 ID、中继地址、设备密钥和可选的目标 ID，然后启动客户端并打开会话面板。受控端可将目标 ID 留空。需要先部署中继；桌面端不内置公共中继。默认启用 TLS，必须与中继配置匹配。macOS 受控端需要屏幕录制和辅助功能权限。
 
 配置和日志保存在用户应用数据目录，界面支持中英文切换。桌面配置仅创建 VNC 规则，终端和 code-server 的高级规则仍通过 CLI 配置使用。详见[桌面与发布指南](docs/desktop.md)。
 
@@ -107,9 +108,9 @@
 
 **启动前必须调整示例配置：**
 
-- 将各机器 `common.yaml` 中的 `secret` 改为同一组强随机密钥，不要使用示例值。可用 `openssl rand -hex 32` 生成，并以带引号的 YAML 字符串保存。
+- 将各机器 `common.yaml` 中的示例 `secret` 替换为强随机值，可用 `openssl rand -hex 32` 生成，并以带引号的 YAML 字符串保存。生产环境推荐在 `server.yaml` 的 `client_secrets` 中为每个客户端配置独立密钥；若仍使用全局 `secret`，同一中继下的客户端必须使用相同值。
 - 将两端的 `server` 指向同一中继地址；每个客户端使用不同的 `id`，规则 `target` 必须匹配受控端 ID。示例分别为 `local` 和 `remote`。
-- 将 `local.yaml` 的 `dashboard.listen` 和规则文件的 `local_addr` 改为 `127.0.0.1`。示例目前使用 `0.0.0.0`，会监听所有网卡。
+- 保持 `local.yaml` 的 `dashboard.listen` 和规则文件的 `local_addr` 为 `127.0.0.1`。不要改为 `0.0.0.0` 或其他非回环地址，除非同时配置 token、Host/Origin 检查和访问控制。
 - 跨不可信网络部署时先配置 TLS，不要直接使用明文示例。
 
 配置使用自定义 `#include` 指令。分发配置时请保留 `common.yaml`、`rule.d/` 及相对目录关系；这些指令并非普通 YAML 注释。
@@ -153,10 +154,11 @@
 
 ### 六、安全部署
 
-- 管理面板及 Shell、VNC、code-server 入口**没有独立登录认证**。不要直接暴露到公网；使用回环绑定、VPN，或带认证的反向代理，并限制直连入口。
+- CLI 的管理面板及 Shell、VNC、code-server 入口默认**没有独立登录认证**；桌面端会生成随机 dashboard token。不要直接暴露到公网；使用回环绑定、VPN，或带认证的反向代理，并限制直连入口。
 - 中继 TLS 仅保护客户端与中继之间的传输，不会自动为浏览器管理入口提供 HTTPS 或认证。
 - 中继配置 `tls.key` / `tls.crt`，客户端设置 `ssl.enabled: true`、`ssl.insecure: false`，并使用可信证书及匹配的服务器名称。
 - 共享密钥应视为对主机访问的授权凭据，只向可信参与者分发；限制中继和本地入口的网络访问。
+- 推荐在中继配置 `client_secrets` 为每台客户端使用独立密钥，并用 `allowed_targets` 限制可访问的目标；未配置时回退到全局 `secret` 和允许所有目标以兼容旧部署。桌面端每台设备仍填写自己的客户端密钥。
 - 仅连接自己拥有或获得明确授权的设备。避免在日志、截图或 Issue 中泄露密钥和主机信息。
 
 ### 七、开发进度
@@ -164,13 +166,13 @@
 - [x] Web 终端、远程桌面与 code-server 转发
 - [x] 私有化中继与可选 TLS 传输
 - [x] Tauri 2 中英文桌面客户端，内置 Go 引擎
-- [x] Windows NSIS、macOS 双架构 DMG、Linux AppImage
+- [x] Windows x64 / ARM64 NSIS、macOS 双架构 DMG、Linux x64 / ARM64 AppImage（六平台）
 - [x] 版本标签触发 CI 打包与 Release 发布
 - [x] 安装包启动检查、macOS ad-hoc 签名与 SHA-256 校验
 
 ### 八、从源码构建
 
-需要 Git、Go，以及客户端原生桌面依赖所需的 C/C++ 工具链和平台开发库。`go.mod` 声明 Go 1.18；实际可用性还取决于平台、SDK 和依赖版本，不代表任意平台均可无条件构建。
+需要 Git、Go 1.26 的最新补丁（至少 1.26.11），以及客户端原生桌面依赖所需的 C/C++ 工具链和平台开发库。`go.mod` 的语言版本已随安全依赖升级到 Go 1.26。CI 使用 Go 1.26 最新补丁并运行 `govulncheck`。
 
 ```sh
 git clone https://github.com/Mutantcat-Working-Group/ChickRemote.git

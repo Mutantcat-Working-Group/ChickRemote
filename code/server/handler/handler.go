@@ -1,12 +1,14 @@
 package handler
 
 import (
-	"bytes"
+	"crypto/hmac"
+	"crypto/rand"
 	"net"
 	"sync"
 	"time"
 
 	"github.com/lwch/logging"
+	"org.mutantcat.chickreomte/code/hash"
 	"org.mutantcat.chickreomte/code/network"
 	"org.mutantcat.chickreomte/code/server/global"
 )
@@ -15,6 +17,10 @@ type link struct {
 	id        string
 	t         network.ConnectRequestType
 	endPoints [2]*client
+}
+
+func (l link) hasEndpoint(cli *client) bool {
+	return cli != nil && (l.endPoints[0] == cli || l.endPoints[1] == cli)
 }
 
 func (link *link) close() {
@@ -56,20 +62,9 @@ func (h *Handler) Handle(conn net.Conn) {
 		}
 		c.Close()
 	}()
-	var err error
-	for i := 0; i < 10; i++ {
-		id, err = h.readHandshake(c)
-		if err != nil {
-			if err == errInvalidHandshake {
-				logging.Error("invalid handshake from %s", c.RemoteAddr().String())
-				return
-			}
-			logging.Error("read handshake from %s %d times, err=%v", c.RemoteAddr().String(), i+1, err)
-			continue
-		}
-		break
-	}
+	id, err := h.readHandshake(c)
 	if err != nil {
+		logging.Error("handshake from %s: %v", c.RemoteAddr().String(), err)
 		return
 	}
 	logging.Info("%s connected", id)
@@ -81,8 +76,29 @@ func (h *Handler) Handle(conn net.Conn) {
 	cli.run()
 }
 
-// readHandshake read handshake message and compare secret encoded from md5
+const (
+	handshakeChallengeTTL  = 5 * time.Minute
+	handshakeTimestampSkew = 5 * time.Minute
+)
+
+// readHandshake issues a fresh server nonce and validates the signed response.
 func (h *Handler) readHandshake(c *network.Conn) (string, error) {
+	nonce, err := newChallenge()
+	if err != nil {
+		return "", err
+	}
+	expires := time.Now().Add(handshakeChallengeTTL)
+	challenge := &network.Msg{
+		XType: network.Msg_handshake_challenge,
+		From:  "server",
+		Payload: &network.Msg_Hsp{Hsp: &network.HandshakePayload{
+			Nonce:    nonce,
+			Protocol: network.HandshakeProtocol,
+		}},
+	}
+	if err := c.WriteMessage(challenge, 5*time.Second); err != nil {
+		return "", err
+	}
 	msg, _, err := c.ReadMessage(5 * time.Second)
 	if err != nil {
 		return "", err
@@ -90,104 +106,233 @@ func (h *Handler) readHandshake(c *network.Conn) (string, error) {
 	if msg.GetXType() != network.Msg_handshake {
 		return "", errNotHandshake
 	}
-	n := bytes.Compare(msg.GetHsp().GetEnc(), h.cfg.Hasher.Hash())
-	if n != 0 {
+	return h.validateHandshake(msg, nonce, expires)
+}
+
+func newChallenge() ([]byte, error) {
+	nonce := make([]byte, 32)
+	if _, err := rand.Read(nonce); err != nil {
+		return nil, err
+	}
+	return nonce, nil
+}
+
+func (h *Handler) validateHandshake(msg *network.Msg, expectedNonce []byte, expires time.Time) (string, error) {
+	hsp := msg.GetHsp()
+	if hsp == nil || hsp.GetProtocol() != network.HandshakeProtocol ||
+		len(hsp.GetNonce()) == 0 || hsp.GetClientId() == "" ||
+		msg.GetFrom() != hsp.GetClientId() {
 		return "", errInvalidHandshake
 	}
-	return msg.GetFrom(), nil
+	timestamp := time.Unix(hsp.GetTimestamp(), 0)
+	delta := time.Since(timestamp)
+	if delta < -handshakeTimestampSkew || delta > handshakeTimestampSkew {
+		return "", errInvalidHandshake
+	}
+
+	if !hmac.Equal(hsp.GetNonce(), expectedNonce) || time.Now().After(expires) {
+		return "", errInvalidHandshake
+	}
+
+	hasher := h.handshakeHasher(hsp.GetClientId())
+	if hasher == nil || !hasher.VerifyHandshake(hsp.GetNonce(), hsp.GetClientId(), hsp.GetTimestamp(), hsp.GetEnc()) {
+		return "", errInvalidHandshake
+	}
+	return hsp.GetClientId(), nil
+}
+
+func (h *Handler) handshakeHasher(clientID string) *hash.Hasher {
+	if h.cfg == nil {
+		return nil
+	}
+	if len(h.cfg.ClientSecrets) > 0 {
+		secret, ok := h.cfg.ClientSecrets[clientID]
+		if !ok {
+			return nil
+		}
+		return hash.New(secret, 60)
+	}
+	return h.cfg.Hasher
 }
 
 func (h *Handler) getClient(linkID, to string) *client {
 	h.lockLinks.RLock()
-	link := h.links[linkID]
+	link, ok := h.links[linkID]
 	h.lockLinks.RUnlock()
-
+	if !ok {
+		return nil
+	}
 	if link.endPoints[0] != nil && link.endPoints[0].id == to {
 		return link.endPoints[0]
 	}
 	if link.endPoints[1] != nil && link.endPoints[1].id == to {
 		return link.endPoints[1]
 	}
-
-	return h.clis.lookup(to)
+	return nil
 }
 
-func (h *Handler) onMessage(from *client, conn *network.Conn, msg *network.Msg, size uint16) {
-	to := msg.GetTo()
+func (h *Handler) onMessage(from *client, conn *network.Conn, msg *network.Msg, size uint16) error {
+	if from == nil || msg == nil {
+		return errInvalidLink
+	}
+	if msg.GetFrom() != from.id {
+		logging.Error("client %s spoofed message from %s", from.id, msg.GetFrom())
+		return errInvalidLink
+	}
 	if msg.GetXType() == network.Msg_keepalive {
-		return
+		return nil
 	}
-	cli := h.getClient(msg.GetLinkId(), to)
-	if cli == nil {
-		logging.Error("client %s not found", to)
-		return
+	if msg.GetTo() == "" || msg.GetLinkId() == "" {
+		return errInvalidLink
 	}
-	h.msgHook(msg, from, cli, size)
-	err := cli.writeMessage(msg)
-	if err != nil {
+
+	var cli *client
+	if msg.GetXType() == network.Msg_connect_req {
+		if msg.GetCreq() == nil {
+			return errInvalidLink
+		}
+		cli = h.clis.lookup(msg.GetTo())
+		if cli == nil {
+			logging.Error("client %s not found", msg.GetTo())
+			return errClientNotFound
+		}
+		if cli == from {
+			return errInvalidLink
+		}
+		if !h.targetAllowed(from.id, cli.id) {
+			logging.Error("client %s is not allowed to connect to %s", from.id, cli.id)
+			return errTargetForbidden
+		}
+	} else {
+		cli = h.getClient(msg.GetLinkId(), msg.GetTo())
+		if cli == nil {
+			logging.Error("client %s is not an endpoint of link %s", msg.GetTo(), msg.GetLinkId())
+			return errUnknownLink
+		}
+		h.lockLinks.RLock()
+		link, ok := h.links[msg.GetLinkId()]
+		h.lockLinks.RUnlock()
+		if !ok || !link.hasEndpoint(from) || !link.hasEndpoint(cli) || from == cli {
+			return errInvalidLink
+		}
+	}
+
+	if err := h.msgHook(msg, from, cli, size); err != nil {
+		return err
+	}
+	if err := cli.writeMessage(msg); err != nil {
 		logging.Error("write message %s from %s to %s: %v",
-			msg.GetXType().String(),
-			msg.GetFrom(), msg.GetTo(),
-			err)
+			msg.GetXType().String(), msg.GetFrom(), msg.GetTo(), err)
+		return err
 	}
+	return nil
 }
 
-func (h *Handler) addLink(name, id string, t network.ConnectRequestType, from, to *client) {
-	var link link
-	link.id = id
-	link.t = t
-	if from != nil {
-		from.addLink(id)
-		link.endPoints[0] = from
+func (h *Handler) targetAllowed(from, to string) bool {
+	if h.cfg == nil {
+		return true
 	}
-	if to != nil {
-		to.addLink(id)
-		link.endPoints[1] = to
+	targets, configured := h.cfg.AllowedTargets[from]
+	if !configured {
+		return true
+	}
+	for _, target := range targets {
+		if target == to {
+			return true
+		}
+	}
+	return false
+}
+
+func validLinkID(id string) bool {
+	if len(id) == 0 || len(id) > 128 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+			(c >= '0' && c <= '9') || c == '_' || c == '-' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func (h *Handler) addLink(name, id string, t network.ConnectRequestType, from, to *client) error {
+	if !validLinkID(id) || from == nil || to == nil || from == to {
+		return errInvalidLink
 	}
 	h.lockLinks.Lock()
+	defer h.lockLinks.Unlock()
+	if _, exists := h.links[id]; exists {
+		return errLinkConflict
+	}
+	link := link{id: id, t: t, endPoints: [2]*client{from, to}}
+	from.addLink(id)
+	to.addLink(id)
 	h.links[id] = link
-	h.lockLinks.Unlock()
-	logging.Info("add link %s name %s from %s to %s",
-		id, name, from.id, to.id)
+	logging.Info("add link %s name %s from %s to %s", id, name, from.id, to.id)
+	return nil
 }
 
-func (h *Handler) removeLink(id string, from, to *client) {
-	if from != nil {
-		from.removeLink(id)
-	}
-	if to != nil {
-		to.removeLink(id)
-	}
+func (h *Handler) removeLink(id string, from, to *client) error {
 	h.lockLinks.Lock()
+	defer h.lockLinks.Unlock()
+	link, ok := h.links[id]
+	if !ok {
+		return errUnknownLink
+	}
+	if !link.hasEndpoint(from) || !link.hasEndpoint(to) || from == to {
+		return errInvalidLink
+	}
 	delete(h.links, id)
-	h.lockLinks.Unlock()
-	logging.Info("remove link %s from %s to %s",
-		id, from.id, to.id)
+	from.removeLink(id)
+	to.removeLink(id)
+	logging.Info("remove link %s from %s to %s", id, from.id, to.id)
+	return nil
 }
 
 func (h *Handler) responseLink(id string, ok bool, msg string, from, to *client) {
+	var fromID, toID string
+	if from != nil {
+		fromID = from.id
+	}
+	if to != nil {
+		toID = to.id
+	}
 	if ok {
-		logging.Info("link %s from %s to %s connect successed",
-			id, from.id, to.id)
+		logging.Info("link %s from %s to %s connect successed", id, fromID, toID)
 	} else {
-		logging.Info("link %s from %s to %s connect failed, %s",
-			id, from.id, to.id, msg)
+		logging.Info("link %s from %s to %s connect failed, %s", id, fromID, toID, msg)
 		// TODO: remove link?
 	}
 }
 
 // msgHook hook from on message
-func (h *Handler) msgHook(msg *network.Msg, from, to *client, size uint16) {
+func (h *Handler) msgHook(msg *network.Msg, from, to *client, size uint16) error {
 	switch msg.GetXType() {
 	// create link
 	case network.Msg_connect_req:
-		h.addLink(msg.GetCreq().GetName(), msg.GetLinkId(), msg.GetCreq().GetXType(), from, to)
+		if err := h.addLink(msg.GetCreq().GetName(), msg.GetLinkId(), msg.GetCreq().GetXType(), from, to); err != nil {
+			return err
+		}
 	// remove link
 	case network.Msg_disconnect:
-		h.removeLink(msg.GetLinkId(), from, to)
+		if err := h.removeLink(msg.GetLinkId(), from, to); err != nil {
+			return err
+		}
 	// response link
 	case network.Msg_connect_rep:
 		rep := msg.GetCrep()
+		if rep == nil {
+			return errInvalidLink
+		}
+		if !rep.GetOk() {
+			if err := h.removeLink(msg.GetLinkId(), from, to); err != nil {
+				return err
+			}
+		}
 		h.responseLink(msg.GetLinkId(), rep.GetOk(), rep.GetMsg(), from, to)
 	// forward data
 	case network.Msg_forward:
@@ -209,14 +354,17 @@ func (h *Handler) msgHook(msg *network.Msg, from, to *client, size uint16) {
 	msg.To = to.id
 	logging.Debug("forward %d bytes on link %s from %s to %s", size, msg.GetLinkId(),
 		from.id, to.id)
+	return nil
 }
 
 func (h *Handler) closeLink(id string) {
-	h.lockLinks.RLock()
-	link := h.links[id]
-	h.lockLinks.RUnlock()
-	link.close()
 	h.lockLinks.Lock()
-	delete(h.links, id)
+	link, ok := h.links[id]
+	if ok {
+		delete(h.links, id)
+	}
 	h.lockLinks.Unlock()
+	if ok {
+		link.close()
+	}
 }

@@ -49,7 +49,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.25.x'
+          go-version: '1.26.x'
+          check-latest: true
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -93,12 +94,18 @@ jobs:
         run: npm run prepare:sidecar
       - name: Go tests
         run: go test ./... -count=1 -timeout 120s
+      - name: Go vulnerability scan
+        if: matrix.platform == 'linux-x64'
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
       - name: Client connection smoke test
         working-directory: desktop
         run: node scripts/smoke.mjs
       - name: Frontend build
         working-directory: desktop
         run: npm run build
+      - name: Rust formatting
+        working-directory: desktop/src-tauri
+        run: cargo fmt --check
       - name: Rust tests
         working-directory: desktop/src-tauri
         run: cargo test --locked --lib
@@ -270,25 +277,43 @@ jobs:
           version="${TAG#v}"
           cd release
           test -f "ChickReomte_${version}_windows-x64.exe"
+          test -f "ChickReomte_${version}_windows-arm64.exe"
           test -f "ChickReomte_${version}_macos-x64.dmg"
           test -f "ChickReomte_${version}_macos-arm64.dmg"
           test -f "ChickReomte_${version}_linux-x64.AppImage"
           test -f "ChickReomte_${version}_linux-aarch64.AppImage"
-          for archive in windows-x64 macos-x64 macos-arm64 linux-x64 linux-aarch64; do
+          for archive in windows-x64 windows-arm64 macos-x64 macos-arm64 linux-x64 linux-aarch64; do
             test -f "ChickReomte_${version}_${archive}.tar.gz"
           done
           for file in ./*.sha256; do cat "$file"; done > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           md5sum ./*.exe ./*.dmg ./*.AppImage ./*.tar.gz > checksums-md5.txt
           sha1sum ./*.exe ./*.dmg ./*.AppImage ./*.tar.gz > checksums-sha1.txt
-      - name: Publish complete release
+      - name: Determine whether this is the highest version
+        id: latest
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
+          version="${TAG#v}"
+          highest=$(gh api "repos/${GH_REPO}/releases?per_page=100" --paginate --jq '.[].tag_name' \
+            | sed -n 's/^v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p' \
+            | sort -V | tail -n 1)
+          if [ -z "$highest" ] || [ "$version" = "$(printf '%s\n' "$highest" "$version" | sort -V | tail -n 1)" ]; then
+            echo "latest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "latest=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          LATEST: ${{ steps.latest.outputs.latest }}
+        run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --draft --title "ChickReomte $TAG" --notes-file docs/release-notes.md
           fi
           gh release upload "$TAG" release/*.exe release/*.dmg release/*.AppImage release/*.tar.gz release/SHA256SUMS.txt release/checksums-md5.txt release/checksums-sha1.txt --clobber
-          gh release edit "$TAG" --draft=false --latest
+          gh release edit "$TAG" --draft=false --latest="$LATEST"

@@ -1,12 +1,12 @@
 {
   "name": "@mutantcat/chickreomte",
-  "version": "1.0.20260920",
+  "version": "1.0.20261208",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "tsc && vite build",
-    "test": "node --test scripts/*.test.mjs",
+    "test": "node --test scripts/*.test.mjs ../html/js/*.test.mjs",
     "prepare:sidecar": "node scripts/sidecar.mjs",
     "desktop:dev": "tauri dev",
     "desktop:build": "node scripts/package.mjs"

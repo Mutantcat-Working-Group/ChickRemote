@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lwch/logging"
 	"org.mutantcat.chickreomte/code/network/encoding"
 	"org.mutantcat.chickreomte/code/network/encoding/proto"
 )
@@ -22,14 +21,21 @@ var errChecksum = errors.New("transport: invalid checksum")
 var errTimeout = errors.New("transport: timeout")
 
 // Conn network connection
+type writeItem struct {
+	data     []byte
+	deadline time.Time
+	done     chan error
+}
+
 type Conn struct {
 	c          net.Conn
 	lockRead   sync.Mutex
-	chWrite    chan []byte
+	chWrite    chan writeItem
 	codec      encoding.Codec
 	compressor encoding.Compressor
 	ctx        context.Context
 	cancel     context.CancelFunc
+	closeOnce  sync.Once
 }
 
 // NewConn create connection
@@ -37,7 +43,7 @@ func NewConn(c net.Conn) *Conn {
 	ctx, cancel := context.WithCancel(context.Background())
 	conn := &Conn{
 		c:       c,
-		chWrite: make(chan []byte, 1024),
+		chWrite: make(chan writeItem, 1024),
 		codec:   proto.New(),
 		ctx:     ctx,
 		cancel:  cancel,
@@ -60,8 +66,10 @@ func (c *Conn) SetCodec(cc encoding.Codec) *Conn {
 
 // Close close connection
 func (c *Conn) Close() {
-	c.c.Close()
-	c.cancel()
+	c.closeOnce.Do(func() {
+		c.cancel()
+		c.c.Close()
+	})
 }
 
 type header struct {
@@ -152,6 +160,10 @@ func (c *Conn) write(data []byte, timeout time.Duration) error {
 	if c.ctx.Err() != nil {
 		return net.ErrClosed
 	}
+	if timeout <= 0 {
+		return errTimeout
+	}
+	deadline := time.Now().Add(timeout)
 	hdr := header{
 		Size:     uint16(len(data)),
 		Checksum: crc32.ChecksumIEEE(data),
@@ -165,13 +177,32 @@ func (c *Conn) write(data []byte, timeout time.Duration) error {
 	if err != nil {
 		return err
 	}
+	item := writeItem{
+		data:     buffer.Bytes(),
+		deadline: deadline,
+		done:     make(chan error, 1),
+	}
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
 	select {
-	case c.chWrite <- buffer.Bytes():
-		return nil
-	case <-time.After(timeout):
+	case c.chWrite <- item:
+	case <-timer.C:
 		return errTimeout
 	case <-c.ctx.Done():
 		return net.ErrClosed
+	}
+	select {
+	case err := <-item.done:
+		return err
+	case <-timer.C:
+		return errTimeout
+	case <-c.ctx.Done():
+		select {
+		case err := <-item.done:
+			return err
+		default:
+			return net.ErrClosed
+		}
 	}
 }
 
@@ -203,12 +234,19 @@ func (c *Conn) loopWrite() {
 		select {
 		case <-c.ctx.Done():
 			return
-		case data := <-c.chWrite:
-			_, err := io.Copy(c.c, bytes.NewReader(data))
+		case item := <-c.chWrite:
+			err := c.c.SetWriteDeadline(item.deadline)
+			if err == nil {
+				_, err = io.Copy(c.c, bytes.NewReader(item.data))
+			}
 			if err != nil {
-				logging.Error("write data: %v", err)
+				if netErr, ok := err.(net.Error); ok && netErr.Timeout() {
+					err = errTimeout
+				}
+				item.done <- err
 				return
 			}
+			item.done <- nil
 		}
 	}
 }

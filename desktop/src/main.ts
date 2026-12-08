@@ -2,15 +2,15 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { createIcons, Play, Square, Save, ExternalLink, Eye, EyeOff, Monitor, Server, Activity } from 'lucide';
 import './style.css';
 
-type Settings = { id: string; server: string; secret: string; target: string; tls: boolean; dashboard_port: number };
+type Settings = { id: string; server: string; secret: string; target: string; tls: boolean; dashboard_port: number; dashboard_token: string };
 type Status = { running: boolean; ready: boolean; log: string; version: string };
 const languages = {
   zh: { brand: '小鸡远程', workstation: '连接工作台', connection: '连接设置', relay: '中继服务器', device: '本机 ID', target: '目标设备 ID（可留空）', secret: '共享密钥', tls: 'TLS 加密连接', port: '本地面板端口', save: '保存配置', start: '启动客户端', stop: '停止客户端', dashboard: '打开会话面板', logs: '运行日志', idle: '未运行', starting: '正在连接', ready: '客户端运行中', saved: '配置已保存', empty: '暂无日志', preview: '浏览器预览：原生连接操作仅在桌面应用中可用', failed: '操作失败', version: '版本', show: '显示密钥', hide: '隐藏密钥', settings: '设备配置', local: '本地端口', status: '客户端状态' },
   en: { brand: 'ChickReomte', workstation: 'Connection workspace', connection: 'Connection settings', relay: 'Relay server', device: 'This device ID', target: 'Target device ID (optional)', secret: 'Shared secret', tls: 'TLS encryption', port: 'Local dashboard port', save: 'Save settings', start: 'Start client', stop: 'Stop client', dashboard: 'Open sessions', logs: 'Runtime log', idle: 'Stopped', starting: 'Connecting', ready: 'Client running', saved: 'Settings saved', empty: 'No log entries', preview: 'Browser preview: native connections are available in the desktop app only', failed: 'Operation failed', version: 'Version', show: 'Show secret', hide: 'Hide secret', settings: 'Device settings', local: 'Local port', status: 'Client status' }
 };
 let language: 'zh' | 'en' = localStorage.getItem('language') === 'en' ? 'en' : 'zh';
-let settings: Settings = { id: '', server: '127.0.0.1:6154', secret: '', target: '', tls: true, dashboard_port: 8080 };
-let status: Status = { running: false, ready: false, log: '', version: '1.0.20260920' };
+let settings: Settings = { id: '', server: '127.0.0.1:6154', secret: '', target: '', tls: true, dashboard_port: 8080, dashboard_token: '' };
+let status: Status = { running: false, ready: false, log: '', version: '1.0.20261208' };
 let busy = false;
 const root = document.querySelector<HTMLDivElement>('#app')!;
 const $ = <T extends HTMLElement>(selector: string) => root.querySelector<T>(selector)!;
@@ -44,7 +44,7 @@ function render() {
 }
 
 function readForm(): Settings {
-  return { id: $<HTMLInputElement>('#id').value.trim(), server: $<HTMLInputElement>('#server').value.trim(), secret: $<HTMLInputElement>('#secret').value, target: $<HTMLInputElement>('#target').value.trim(), tls: $<HTMLInputElement>('#tls').checked, dashboard_port: Number($<HTMLInputElement>('#dashboard_port').value) };
+  return { id: $<HTMLInputElement>('#id').value.trim(), server: $<HTMLInputElement>('#server').value.trim(), secret: $<HTMLInputElement>('#secret').value, target: $<HTMLInputElement>('#target').value.trim(), tls: $<HTMLInputElement>('#tls').checked, dashboard_port: Number($<HTMLInputElement>('#dashboard_port').value), dashboard_token: settings.dashboard_token };
 }
 function message(text: string, error = false) { $('#message').textContent = text; $('#message').className = error ? 'error' : ''; }
 function update() {

@@ -13,6 +13,11 @@ import (
 
 // New new shell
 func (shell *Shell) New(conn *conn.Conn, w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	id, err := runtime.UUID(16, "0123456789abcdef")
 	if err != nil {
 		logging.Error("failed to generate link_id for shell: %s, err=%v",
@@ -20,7 +25,11 @@ func (shell *Shell) New(conn *conn.Conn, w http.ResponseWriter, r *http.Request)
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	link := shell.NewLink(id, shell.cfg.Target, nil, conn).(*Link)
+	link, err := shell.NewLinkWithError(id, shell.cfg.Target, nil, conn)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		return
+	}
 	ready := false
 	defer func() {
 		if !ready {

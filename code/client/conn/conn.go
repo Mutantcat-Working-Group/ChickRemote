@@ -3,6 +3,7 @@ package conn
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ type Conn struct {
 	unknownRead  chan *network.Msg            // read message without link
 	onDisconnect chan string                  // on disconnect channel, the value is clientid
 	write        chan *network.Msg            // write queue
+	writeResults sync.Map                     // *network.Msg => chan error
 	lockDrop     sync.RWMutex                 // drop mutex
 	drop         map[string]time.Time         // drop cache, drop message when this link is closed
 	// runtime
@@ -52,39 +54,63 @@ func New(cfg *global.Configure) *Conn {
 	return conn
 }
 
-// connect connect server and write handshake packet
+// connect connect server and complete the challenge-response handshake.
 func (conn *Conn) connect() error {
+	return conn.connectWithTimeout(10 * time.Second)
+}
+
+func (conn *Conn) connectWithTimeout(timeout time.Duration) error {
+	if timeout <= 0 {
+		return errors.New("connect timeout must be positive")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	dialer := &net.Dialer{Timeout: timeout}
 	var dial net.Conn
 	var err error
 	if conn.cfg.UseSSL {
-		if conn.cfg.SSLInsecure { // disable sni
-			rawConn, err := net.Dial("tcp", conn.cfg.Server)
-			if err != nil {
-				logging.Error("raw dial: %v", err)
-				return err
-			}
-			cfg := new(tls.Config)
-			cfg.InsecureSkipVerify = true
-			dial = tls.Client(rawConn, cfg)
-			err = dial.(*tls.Conn).Handshake()
-			if err != nil {
-				rawConn.Close()
+		tlsConfig := &tls.Config{InsecureSkipVerify: conn.cfg.SSLInsecure}
+		if conn.cfg.SSLInsecure { // preserve the existing no-SNI behavior
+			var rawConn net.Conn
+			rawConn, err = dialer.DialContext(ctx, "tcp", conn.cfg.Server)
+			if err == nil {
+				tlsConn := tls.Client(rawConn, tlsConfig)
+				if handshakeErr := tlsConn.HandshakeContext(ctx); handshakeErr != nil {
+					rawConn.Close()
+					err = handshakeErr
+				} else {
+					dial = tlsConn
+				}
 			}
 		} else {
-			dial, err = tls.Dial("tcp", conn.cfg.Server, nil)
+			tlsDialer := &tls.Dialer{NetDialer: dialer, Config: tlsConfig}
+			dial, err = tlsDialer.DialContext(ctx, "tcp", conn.cfg.Server)
 		}
 	} else {
-		dial, err = net.Dial("tcp", conn.cfg.Server)
+		dial, err = dialer.DialContext(ctx, "tcp", conn.cfg.Server)
 	}
 	if err != nil {
 		logging.Error("dial: %v", err)
 		return err
 	}
+	deadline, _ := ctx.Deadline()
+	if err = dial.SetDeadline(deadline); err != nil {
+		dial.Close()
+		return err
+	}
 	cn := network.NewConn(dial)
-	err = writeHandshake(cn, conn.cfg)
-	if err != nil {
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		cn.Close()
+		return context.DeadlineExceeded
+	}
+	if err = writeHandshakeWithTimeout(cn, conn.cfg, remaining); err != nil {
 		cn.Close()
 		logging.Error("write handshake: %v", err)
+		return err
+	}
+	if err = dial.SetDeadline(time.Time{}); err != nil {
+		cn.Close()
 		return err
 	}
 	logging.Info("%s connected", conn.cfg.Server)
@@ -104,18 +130,45 @@ func (conn *Conn) close() {
 	conn.Unlock()
 }
 
-// writeHandshake send handshake message, default timeout is 5 seconds
+// writeHandshake validates the server challenge and sends a signed response.
 func writeHandshake(conn *network.Conn, cfg *global.Configure) error {
-	var msg network.Msg
-	msg.XType = network.Msg_handshake
-	msg.From = cfg.ID
-	msg.To = "server"
-	msg.Payload = &network.Msg_Hsp{
-		Hsp: &network.HandshakePayload{
-			Enc: cfg.Hasher.Hash(),
-		},
+	return writeHandshakeWithTimeout(conn, cfg, 5*time.Second)
+}
+
+func writeHandshakeWithTimeout(conn *network.Conn, cfg *global.Configure, timeout time.Duration) error {
+	if cfg == nil || cfg.ID == "" || cfg.Hasher == nil {
+		return errors.New("handshake requires a client id and secret")
 	}
-	return conn.WriteMessage(&msg, 5*time.Second)
+	deadline := time.Now().Add(timeout)
+	challenge, _, err := conn.ReadMessage(time.Until(deadline))
+	if err != nil {
+		return err
+	}
+	if challenge.GetXType() != network.Msg_handshake_challenge || challenge.GetFrom() != "server" {
+		return errors.New("invalid handshake challenge")
+	}
+	hsp := challenge.GetHsp()
+	if hsp == nil || len(hsp.GetNonce()) != 32 || hsp.GetProtocol() != network.HandshakeProtocol {
+		return errors.New("invalid handshake challenge")
+	}
+	timestamp := time.Now().Unix()
+	msg := network.Msg{
+		XType: network.Msg_handshake,
+		From:  cfg.ID,
+		To:    "server",
+		Payload: &network.Msg_Hsp{Hsp: &network.HandshakePayload{
+			Enc:       cfg.Hasher.SignHandshake(hsp.GetNonce(), cfg.ID, timestamp),
+			Nonce:     append([]byte(nil), hsp.GetNonce()...),
+			ClientId:  cfg.ID,
+			Timestamp: timestamp,
+			Protocol:  network.HandshakeProtocol,
+		}},
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return context.DeadlineExceeded
+	}
+	return conn.WriteMessage(&msg, remaining)
 }
 
 // isDrop check the message is dropped by linkid
@@ -247,10 +300,13 @@ func (conn *Conn) loopWrite() {
 		}
 		msg.From = conn.cfg.ID
 		err := conn.conn.WriteMessage(msg, conn.cfg.WriteTimeout)
+		if result, ok := conn.writeResults.LoadAndDelete(msg); ok {
+			result.(chan error) <- err
+		}
 		if err != nil {
 			logging.Error("write message error on %s: %v",
 				conn.cfg.ID, err)
-			continue
+			return
 		}
 	}
 }

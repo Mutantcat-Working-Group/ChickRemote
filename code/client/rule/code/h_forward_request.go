@@ -2,6 +2,8 @@ package code
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,15 +17,19 @@ func (code *Code) handleRequest(conn *conn.Conn, workspace *Workspace, w http.Re
 	reqID, err := workspace.SendRequest(r)
 	if err != nil {
 		logging.Error("send_request: %v", err)
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		http.Error(w, err.Error(), requestErrorStatus(err))
 		return
 	}
 	defer workspace.closeMessage(reqID)
-	resp := workspace.onResponse(reqID)
+	resp := workspace.onResponseContext(r.Context(), reqID)
 	if resp == nil {
 		logging.Error("waiting for [%s] [%s] no response for request, uri=%s, request_id=%d",
 			workspace.id, workspace.name, r.URL.Path, reqID)
-		http.Error(w, "no response", http.StatusInternalServerError)
+		if r.Context().Err() != nil {
+			http.Error(w, "request canceled", http.StatusRequestTimeout)
+		} else {
+			http.Error(w, "no response", http.StatusInternalServerError)
+		}
 		return
 	}
 
@@ -44,10 +50,14 @@ func (code *Code) handleRequest(conn *conn.Conn, workspace *Workspace, w http.Re
 	var idx uint32
 	var buf bytes.Buffer
 	for {
-		msg := workspace.onResponse(reqID)
+		msg := workspace.onResponseContext(r.Context(), reqID)
 		if msg == nil {
 			logging.Error("no response [%s] [%s]", workspace.id, workspace.name)
-			http.Error(w, "no response", http.StatusBadGateway)
+			if r.Context().Err() != nil {
+				http.Error(w, "request canceled", http.StatusRequestTimeout)
+			} else {
+				http.Error(w, "no response", http.StatusBadGateway)
+			}
 			return
 		}
 		if msg.GetXType() != network.Msg_code_response_body {
@@ -79,5 +89,16 @@ func (code *Code) handleRequest(conn *conn.Conn, workspace *Workspace, w http.Re
 			return
 		}
 		idx++
+	}
+}
+
+func requestErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, errRequestBodyTooLarge):
+		return http.StatusRequestEntityTooLarge
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return http.StatusRequestTimeout
+	default:
+		return http.StatusBadGateway
 	}
 }

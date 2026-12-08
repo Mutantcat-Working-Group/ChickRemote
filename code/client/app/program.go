@@ -51,6 +51,7 @@ func (*program) Stop(s service.Service) error {
 }
 
 func (p *program) run() {
+	runtime.Assert(p.cfg.ValidateWebSecurity())
 	// go func() {
 	// 	http.ListenAndServe(":9000", nil)
 	// }()
@@ -79,25 +80,30 @@ func (p *program) run() {
 
 	// build rule manager
 	mgr := rule.New()
+	addRule := func(r rule.Rule) {
+		if !mgr.Add(r) {
+			panic("invalid, duplicate, or excessive rule: " + r.GetName())
+		}
+	}
 
 	// add rules from configure file, wait http request from web browser
 	for _, t := range p.cfg.Rules {
 		switch t.Type {
 		case "shell":
 			sh := shell.New(t, p.cfg.ReadTimeout, p.cfg.WriteTimeout)
-			mgr.Add(sh)
+			addRule(sh)
 			go sh.Handle(p.conn)
 		case "vnc":
 			v := vnc.New(t, p.cfg.ReadTimeout, p.cfg.WriteTimeout)
-			mgr.Add(v)
+			addRule(v)
 			go v.Handle(p.conn)
 		case "bench":
 			b := bench.New(t)
-			mgr.Add(b)
+			addRule(b)
 			go b.Handle(p.conn)
 		case "code-server":
 			cs := code.New(t, p.cfg.ReadTimeout, p.cfg.WriteTimeout)
-			mgr.Add(cs)
+			addRule(cs)
 			go cs.Handle(p.conn)
 		}
 	}
@@ -148,6 +154,7 @@ func (p *program) run() {
 		// if the dashboard is enabled, wait the connection close async
 		go func() {
 			p.conn.Wait()
+			mgr.CloseAll()
 			logging.Flush()
 			os.Exit(1)
 		}()
@@ -157,5 +164,6 @@ func (p *program) run() {
 	} else {
 		// wait the connection close
 		p.conn.Wait()
+		mgr.CloseAll()
 	}
 }

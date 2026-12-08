@@ -1,21 +1,26 @@
 package bench
 
 import (
-	"fmt"
 	"net"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/lwch/logging"
 	"github.com/lwch/runtime"
 	"org.mutantcat.chickreomte/code/client/conn"
 	"org.mutantcat.chickreomte/code/client/global"
 	"org.mutantcat.chickreomte/code/client/rule"
+	"org.mutantcat.chickreomte/code/utils"
 )
+
+const benchConnectTimeout = 10 * time.Second
 
 // Bench benchmark handler
 type Bench struct {
-	Name string
-	cfg  *global.Rule
+	Name    string
+	cfg     *global.Rule
+	timeout time.Duration
 }
 
 // Link bench link
@@ -41,8 +46,9 @@ func (link *Link) GetPackets() (uint64, uint64) {
 // New new benchmark handler
 func New(cfg *global.Rule) *Bench {
 	return &Bench{
-		Name: cfg.Name,
-		cfg:  cfg,
+		Name:    cfg.Name,
+		cfg:     cfg,
+		timeout: benchConnectTimeout,
 	}
 }
 
@@ -88,17 +94,25 @@ func (bench *Bench) Handle(conn *conn.Conn) {
 			logging.Error("close shell: %s, err=%v", bench.Name, err)
 		}
 	}()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		bench.http(conn, w, r)
-	})
+	if bench.cfg.LocalAddr == "" {
+		bench.cfg.LocalAddr = "127.0.0.1"
+	}
 	if bench.cfg.LocalPort == 0 {
 		bench.cfg.LocalPort = global.GeneratePort()
 		logging.Info("generate port for %s: %d", bench.Name, bench.cfg.LocalPort)
 	}
-	svr := &http.Server{
-		Addr:    fmt.Sprintf("%s:%d", bench.cfg.LocalAddr, bench.cfg.LocalPort),
-		Handler: mux,
-	}
+	svr := utils.HTTPServer(net.JoinHostPort(bench.cfg.LocalAddr, strconv.Itoa(int(bench.cfg.LocalPort))), bench.handler(conn))
 	runtime.Assert(svr.ListenAndServe())
+}
+
+func (bench *Bench) handler(conn *conn.Conn) http.Handler {
+	if bench.cfg.LocalAddr == "" {
+		bench.cfg.LocalAddr = "127.0.0.1"
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		bench.http(conn, w, r)
+	})
+	guard := utils.NewWebGuard(bench.cfg.Token, bench.cfg.LocalAddr, bench.cfg.LocalPort, bench.cfg.AllowedHosts)
+	return guard(mux)
 }

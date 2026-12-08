@@ -2,15 +2,16 @@ package code
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -25,8 +26,9 @@ var errWaitingTimeout = errors.New("waiting for code-server startup more than 1 
 
 // Workspace workspace of code-server
 type Workspace struct {
-	// Keep the atomic counter aligned on 32-bit platforms.
-	requestID uint64
+	// Keep 64-bit atomics aligned on 32-bit platforms.
+	lastActivity int64
+	requestID    uint64
 	sync.RWMutex
 	closeOnce  sync.Once
 	listenOnce sync.Once
@@ -38,14 +40,20 @@ type Workspace struct {
 	cli        *http.Client
 	dailer     websocket.Dialer
 	remote     *conn.Conn
+	ctx        context.Context
+	cancel     context.CancelFunc
 	// runtime
-	statsMu    sync.RWMutex
-	sendBytes  uint64
-	recvBytes  uint64
-	sendPacket uint64
-	recvPacket uint64
-	onListen   chan struct{}
-	onMessage  map[uint64]chan *network.Msg
+	statsMu        sync.RWMutex
+	sendBytes      uint64
+	recvBytes      uint64
+	sendPacket     uint64
+	recvPacket     uint64
+	onListen       chan struct{}
+	onMessage      map[uint64]chan *network.Msg
+	assemblies     map[uint64]*requestAssembly
+	assemblyTimers map[uint64]*time.Timer
+	assemblyBytes  int
+	activeRequests int
 }
 
 func newWorkspace(parent *Code, id, name, target string, remote *conn.Conn) *Workspace {
@@ -54,15 +62,54 @@ func newWorkspace(parent *Code, id, name, target string, remote *conn.Conn) *Wor
 	if name == "." || name == ".." || name == "" {
 		name = "workspace"
 	}
-	return &Workspace{
-		parent:    parent,
-		id:        id,
-		target:    target,
-		name:      name,
-		remote:    remote,
-		onListen:  make(chan struct{}),
-		onMessage: make(map[uint64]chan *network.Msg),
+	ctx, cancel := context.WithCancel(context.Background())
+	ws := &Workspace{
+		parent:         parent,
+		id:             id,
+		target:         target,
+		name:           name,
+		remote:         remote,
+		ctx:            ctx,
+		cancel:         cancel,
+		onListen:       make(chan struct{}),
+		onMessage:      make(map[uint64]chan *network.Msg),
+		assemblies:     make(map[uint64]*requestAssembly),
+		assemblyTimers: make(map[uint64]*time.Timer),
 	}
+	ws.touch()
+	return ws
+}
+
+func (ws *Workspace) touch() {
+	atomic.StoreInt64(&ws.lastActivity, time.Now().UnixNano())
+}
+
+func (ws *Workspace) reserveRequest() bool {
+	ws.Lock()
+	defer ws.Unlock()
+	if ws.activeRequests >= maxConcurrentRequests {
+		return false
+	}
+	ws.activeRequests++
+	return true
+}
+
+func (ws *Workspace) releaseRequest() {
+	ws.Lock()
+	if ws.activeRequests > 0 {
+		ws.activeRequests--
+	}
+	ws.Unlock()
+}
+
+func (ws *Workspace) releaseRequestBytes(n int) {
+	ws.Lock()
+	if ws.assemblyBytes >= n {
+		ws.assemblyBytes -= n
+	} else {
+		ws.assemblyBytes = 0
+	}
+	ws.Unlock()
 }
 
 // GetID get link id
@@ -98,9 +145,13 @@ func (ws *Workspace) recordReceived(n uint64) {
 	ws.recvPacket++
 }
 
+func workspaceWorkdir(dir, name, id string) string {
+	return filepath.Join(dir, name, id)
+}
+
 // Exec execute code-server
 func (ws *Workspace) Exec(dir string) error {
-	workdir := filepath.Join(dir, ws.name)
+	workdir := workspaceWorkdir(dir, ws.name, ws.id)
 	err := os.MkdirAll(workdir, 0755)
 	if err != nil {
 		logging.Error("can not create work dir[%s]: %v", workdir, err)
@@ -138,22 +189,14 @@ func (ws *Workspace) Exec(dir string) error {
 		}
 		logging.Info("code-server for link [%s] name [%s] exited", ws.id, ws.name)
 	}()
-	ws.cli = &http.Client{
-		Transport: &http.Transport{
-			Dial: func(network, addr string) (net.Conn, error) {
-				return net.Dial("unix", sockDir)
-			},
-		},
-	}
-	ws.dailer = websocket.Dialer{
-		NetDial: func(network, addr string) (net.Conn, error) {
-			return net.Dial("unix", sockDir)
-		},
-	}
+	ws.cli = newCodeHTTPClient(sockDir)
+	ws.dailer = newCodeWebsocketDialer(sockDir)
 	go ws.log(stdout, stderr)
 	select {
 	case <-time.After(time.Minute):
 		return errWaitingTimeout
+	case <-ws.ctx.Done():
+		return ws.ctx.Err()
 	case <-ws.onListen:
 		return nil
 	}
@@ -162,19 +205,36 @@ func (ws *Workspace) Exec(dir string) error {
 // Close close workspace
 func (ws *Workspace) Close(send bool) {
 	ws.closeOnce.Do(func() {
+		if ws.cancel != nil {
+			ws.cancel()
+		}
+		if ws.cli != nil {
+			ws.cli.CloseIdleConnections()
+		}
 		if ws.exec != nil && ws.exec.Process != nil {
 			ws.exec.Process.Kill()
 		}
-		if send {
+		if send && ws.remote != nil {
 			ws.remote.SendDisconnect(ws.target, ws.id)
 		}
-		ws.parent.remove(ws.id)
-		ws.remote.ChanClose(ws.id)
+		if ws.parent != nil {
+			ws.parent.remove(ws.id)
+		}
+		if ws.remote != nil {
+			ws.remote.ChanClose(ws.id)
+		}
 		ws.Lock()
 		for id, ch := range ws.onMessage {
 			close(ch)
 			delete(ws.onMessage, id)
 		}
+		for id, timer := range ws.assemblyTimers {
+			timer.Stop()
+			delete(ws.assemblyTimers, id)
+		}
+		ws.assemblies = nil
+		ws.assemblyBytes = 0
+		ws.activeRequests = 0
 		ws.Unlock()
 	})
 }
@@ -219,9 +279,10 @@ func (ws *Workspace) remoteRead() {
 		}
 		data, _ := proto.Marshal(msg)
 		ws.recordReceived(uint64(len(data)))
+		ws.touch()
 		switch msg.GetXType() {
 		case network.Msg_code_request:
-			go ws.handleRequest(msg)
+			ws.handleRequest(msg)
 		case network.Msg_code_connect:
 			ws.Lock()
 			ws.onMessage[msg.GetCsconn().GetRequestId()] = make(chan *network.Msg, 1024)
@@ -253,6 +314,7 @@ func (ws *Workspace) localRead() {
 		}
 		data, _ := proto.Marshal(msg)
 		ws.recordReceived(uint64(len(data)))
+		ws.touch()
 		switch msg.GetXType() {
 		case network.Msg_code_response_hdr:
 			ws.writeMessage(msg.GetCsrepHdr().GetRequestId(), msg)
@@ -293,14 +355,22 @@ func (ws *Workspace) chanResponse(reqID uint64) <-chan *network.Msg {
 }
 
 func (ws *Workspace) onResponse(reqID uint64) *network.Msg {
+	return ws.onResponseContext(context.Background(), reqID)
+}
+
+func (ws *Workspace) onResponseContext(ctx context.Context, reqID uint64) *network.Msg {
 	ws.RLock()
 	ch := ws.onMessage[reqID]
 	ws.RUnlock()
 	if ch != nil {
+		timer := time.NewTimer(ws.parent.readTimeout)
+		defer timer.Stop()
 		select {
 		case msg := <-ch:
 			return msg
-		case <-time.After(ws.parent.readTimeout):
+		case <-ctx.Done():
+			return nil
+		case <-timer.C:
 			logging.Info("code-server [%s] [%s]: waiting for request %d timeout",
 				ws.id, ws.name, reqID)
 			return nil

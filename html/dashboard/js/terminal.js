@@ -54,7 +54,7 @@ var page = {
         </div>`;
         var obj = $(str);
         obj.attr('id', 'tab-'+idx);
-        obj.find('iframe').attr('src', 'http://'+location.hostname+':'+escape($('#terms').val()));
+        obj.find('iframe').attr('src', withToken('http://'+location.hostname+':'+escape($('#terms').val())+'/'));
         $('#tab-content').append(obj);
         page.idx++;
     },

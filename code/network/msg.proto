@@ -11,12 +11,17 @@ import "code.proto";
 
 message handshake_payload {
     bytes enc = 1;
+    bytes nonce = 2;
+    string client_id = 3;
+    int64 timestamp = 4;
+    uint32 protocol = 5;
 }
 
 message msg {
     enum type {
         unknown     = 0;
         handshake   = 1;
+        handshake_challenge = 7;
         keepalive   = 2;
         connect_req = 3;
         connect_rep = 4;

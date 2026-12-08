@@ -8,19 +8,34 @@
 
 按 [README 构建说明](../README.md#从源码构建)生成 `bin/chickreomte-svr` 和 `bin/chickreomte-cli`，或从 [Releases](https://github.com/Mutantcat-Working-Group/ChickRemote/releases) 获取适合平台的包。旧发行包不一定包含当前源码的命名和修复。
 
-Tauri 2 桌面端安装、配置和发布说明见[桌面指南](desktop.md)。macOS 截图已迁移至 ScreenCaptureKit，要求 macOS 14+。Desktop installation and release instructions are in the [desktop guide](desktop.md); macOS capture requires macOS 14+.
+Tauri 2 桌面端安装、配置和发布说明见[桌面指南](desktop.md)。macOS 截图已迁移至 ScreenCaptureKit，要求 macOS 14+。
 
 ## 配置与安全边界
 
 部署时保留 `conf/` 的目录结构。`#include common.yaml` 和 `#include rule.d/*.yaml` 是配置加载器处理的指令，不是可随意删除的注释。
 
-1. 使用 `openssl rand -hex 32` 生成强随机密钥，将各端 `conf/common.yaml` 的 `secret` 改成同一带引号的字符串，替换示例值。
+1. 使用 `openssl rand -hex 32` 为每台客户端生成独立强随机密钥。推荐在中继配置 `client_secrets` 和 `allowed_targets`，并让各客户端填写自己的密钥；不要所有设备共用同一个值。
 2. 将 `conf/local.yaml` 和 `conf/remote.yaml` 的 `server` 设置为同一中继地址。客户端 `id` 必须不同，规则 `target` 与受控端 ID 一致。
-3. 将控制端 `dashboard.listen` 和每条规则的 `local_addr` 设置为 `127.0.0.1`。示例文件当前为 `0.0.0.0`，会监听所有网卡。
-4. 管理面板、Shell、VNC 和 code-server 入口不提供独立登录认证。跨机器访问时使用 VPN 或带认证的反向代理，并阻断未经认证的直连访问；不要直接暴露到公网。
+3. 将控制端 `dashboard.listen` 和每条规则的 `local_addr` 设置为 `127.0.0.1`。仓库示例已默认使用回环地址；不要改为 `0.0.0.0` 或其他非回环地址，除非同时配置认证和访问控制。
+4. CLI 管理面板、Shell、VNC 和 code-server 入口默认不提供独立登录认证；桌面端会生成 dashboard token。跨机器访问时使用 VPN 或带认证的反向代理，并阻断未经认证的直连访问；不要直接暴露到公网。
 5. 跨不可信网络运行前启用并验证 TLS。中继 TLS 不会自动保护浏览器访问的 HTTP / WebSocket 入口。
 
-共享密钥应只交给可信参与者；它不是按用户或按主机配置的细粒度访问控制。各机器需同步系统时间，因为握手签名依赖时间窗口。
+CLI 可设置 `dashboard.token` 为强随机值；非回环监听且 token 为空时会拒绝启动。`dashboard.allowed_hosts` 用于扩展默认回环别名的 Host / Origin 允许列表，`dashboard.debug` 默认关闭，仅显式开启时暴露 `/debug/pprof/`。桌面端首次保存或启动会生成随机 token，入口 URL 使用 `?token=...`，验证后写入同源、`HttpOnly`、`SameSite=Strict` cookie，供 Shell / VNC / code-server 入口复用。回环地址本身不等于身份认证，同一用户下的其他进程仍可能读取配置或 token。
+
+共享密钥应只交给可信参与者；它不是按用户配置的细粒度访问控制。各机器需同步系统时间，因为握手签名依赖时间窗口。
+
+推荐的中继 ACL 配置方式：
+
+```yaml
+client_secrets:
+  desktop-a: "replace-with-a-random-secret"
+  remote-b: "replace-with-another-random-secret"
+allowed_targets:
+  desktop-a: ["remote-b"]
+  remote-b: []
+```
+
+未配置 `client_secrets` 时回退到全局 `secret`；未配置某个客户端的 `allowed_targets` 时保留允许所有目标的兼容行为。桌面端每台设备仍填写自己的客户端密钥。
 
 `log.dir` 与 `codedir` 的相对路径基于可执行文件目录解析。目录必须可写；系统服务部署建议使用绝对路径，并限制配置文件的读取权限。
 
@@ -53,6 +68,20 @@ Tauri 2 桌面端安装、配置和发布说明见[桌面指南](desktop.md)。m
 ```
 
 连接成功后，在控制端打开 [http://127.0.0.1:8080](http://127.0.0.1:8080)。不要将规则端口与管理面板端口混为一谈；未配置 `local_port` 的规则会动态分配端口，可从管理面板进入。
+
+CLI 管理面板支持以下配置：
+
+```yaml
+dashboard:
+  enabled: true
+  listen: 127.0.0.1
+  port: 8080
+  token: "replace-with-a-random-token"
+  allowed_hosts: ["127.0.0.1", "localhost"]
+  debug: false
+```
+
+`dashboard.token`（兼容字段名 `dashboard_token`）为管理面板、规则 HTTP/WS 入口提供 token/cookie 认证。非回环监听且 token 为空时会拒绝启动；回环监听允许空 token 仅用于旧配置兼容，不等于身份认证。`allowed_hosts` 用于限制 Host 请求头，`debug` 仅应用于本地排障。
 
 ## TLS 配置
 
@@ -95,5 +124,7 @@ ssl:
 ## 旧版本升级
 
 程序和系统服务名称为 `chickreomte-svr`、`chickreomte-cli`。先用旧程序停止并卸载旧服务，再安装新服务，并更新部署脚本中的程序名。备份并保留配置和密钥，重新建立浏览器会话。
+
+当前握手协议为 v2，与旧客户端不兼容。升级时请同时更新中继和所有客户端；不要混用旧版与新版的 `chickreomte-cli` / `chickreomte-svr`。The current handshake protocol is v2 and is not compatible with older clients; upgrade the relay and every client together.
 
 历史版本的命令与兼容性信息见 [CHANGELOG](../CHANGELOG.md)，不能直接用作当前安装步骤。项目采用 [MIT License](../LICENSE)，允许商业使用；仅在已获得授权的设备上部署。

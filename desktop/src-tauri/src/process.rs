@@ -3,6 +3,8 @@ use std::process::{Child, Command};
 #[derive(Default)]
 pub struct Engine {
     child: Option<Child>,
+    #[cfg(unix)]
+    watchdog: Option<Child>,
     #[cfg(windows)]
     job: Option<Job>,
 }
@@ -46,10 +48,55 @@ impl Engine {
                 }
             }
         }
+        #[cfg(unix)]
+        {
+            let sidecar_pid = self.child.as_ref().unwrap().id();
+            match Self::spawn_watchdog(sidecar_pid) {
+                Ok(watchdog) => self.watchdog = Some(watchdog),
+                Err(error) => {
+                    let _ = self.stop();
+                    return Err(error);
+                }
+            }
+        }
         Ok(())
     }
 
+    #[cfg(unix)]
+    fn spawn_watchdog(sidecar_pid: u32) -> Result<Child, String> {
+        use std::os::unix::process::CommandExt;
+
+        // The watchdog has its own process group, so it survives a SIGKILL sent
+        // directly to the desktop process. It exits on its own after cleaning up
+        // the sidecar, avoiding a second orphan when the parent dies.
+        let mut command = Command::new("/bin/sh");
+        command
+            .args([
+                "-c",
+                r#"
+parent=$1
+sidecar=$2
+while kill -0 "$parent" 2>/dev/null && kill -0 "$sidecar" 2>/dev/null; do
+    sleep 1
+done
+if kill -0 "$parent" 2>/dev/null; then
+    exit 0
+fi
+kill -KILL "-$sidecar" 2>/dev/null || kill -KILL "$sidecar" 2>/dev/null || true
+"#,
+                "chickreomte-watchdog",
+            ])
+            .arg(std::process::id().to_string())
+            .arg(sidecar_pid.to_string())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .process_group(0);
+        command.spawn().map_err(|e| e.to_string())
+    }
+
     pub fn stop(&mut self) -> Result<(), String> {
+        let mut wait_result = Ok(());
         if let Some(mut child) = self.child.take() {
             #[cfg(unix)]
             unsafe {
@@ -60,9 +107,14 @@ impl Engine {
                 self.job.take();
             }
             let _ = child.kill();
-            child.wait().map_err(|e| e.to_string())?;
+            wait_result = child.wait().map(|_| ()).map_err(|e| e.to_string());
         }
-        Ok(())
+        #[cfg(unix)]
+        if let Some(mut watchdog) = self.watchdog.take() {
+            let _ = watchdog.kill();
+            let _ = watchdog.wait();
+        }
+        wait_result
     }
 }
 
@@ -135,5 +187,104 @@ mod tests {
         engine.stop().unwrap();
         assert!(!engine.running().unwrap());
         engine.stop().unwrap();
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn parent_death_kills_sidecar() {
+        use std::time::{Duration, Instant};
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let pid_file = std::env::temp_dir().join(format!(
+            "chickreomte-watchdog-{}-{nonce}.pid",
+            std::process::id()
+        ));
+        let ready_file = pid_file.with_extension("ready");
+        let mut helper = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "process::tests::parent_death_watchdog_helper",
+                "--nocapture",
+            ])
+            .env("CHICKREOMTE_WATCHDOG_TEST_HELPER", &pid_file)
+            .env("CHICKREOMTE_WATCHDOG_TEST_READY", &ready_file)
+            .spawn()
+            .unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !ready_file.exists() {
+            if Instant::now() >= deadline {
+                let _ = helper.kill();
+                let _ = helper.wait();
+                let _ = std::fs::remove_file(&ready_file);
+                let _ = std::fs::remove_file(&pid_file);
+                panic!("watchdog helper did not finish starting its sidecar");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let ready = std::fs::read_to_string(&ready_file).unwrap();
+        assert_eq!(ready, "ready", "watchdog helper failed: {ready}");
+        let sidecar_pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+
+        unsafe {
+            libc::kill(helper.id() as i32, libc::SIGKILL);
+        }
+        helper.wait().unwrap();
+
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while process_exists(sidecar_pid) {
+            if Instant::now() >= deadline {
+                unsafe {
+                    libc::kill(-sidecar_pid, libc::SIGKILL);
+                    libc::kill(sidecar_pid, libc::SIGKILL);
+                }
+                let _ = std::fs::remove_file(&ready_file);
+                let _ = std::fs::remove_file(&pid_file);
+                panic!("sidecar {sidecar_pid} survived parent SIGKILL");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = std::fs::remove_file(&ready_file);
+        let _ = std::fs::remove_file(&pid_file);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn parent_death_watchdog_helper() {
+        let (Ok(pid_file), Ok(ready_file)) = (
+            std::env::var("CHICKREOMTE_WATCHDOG_TEST_HELPER"),
+            std::env::var("CHICKREOMTE_WATCHDOG_TEST_READY"),
+        ) else {
+            return;
+        };
+        let mut engine = Engine::default();
+        let mut command = std::process::Command::new("/bin/sh");
+        command.args(["-c", "echo $$ > \"$1\"; exec sleep 60", "sh"]);
+        command.arg(pid_file);
+        if let Err(error) = engine.start(command) {
+            let _ = std::fs::write(ready_file, format!("error: {error}"));
+            std::process::exit(1);
+        }
+        std::fs::write(ready_file, b"ready").unwrap();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    }
+
+    #[cfg(unix)]
+    fn process_exists(pid: i32) -> bool {
+        unsafe {
+            if libc::kill(pid, 0) == 0 {
+                return true;
+            }
+            std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+        }
     }
 }

@@ -4,9 +4,15 @@ ssl:
   enabled: false       # 是否使用tls连接
   insecure: false      # true会跳过证书校验；生产保持false，私有CA应加入系统信任库
 dashboard: # web面板
-  enabled: true   # 是否开放dashboard
-  listen: 0.0.0.0 # 示例监听所有网卡；无独立登录认证，建议改为127.0.0.1
-  port: 8080      # 监听端口号
+  enabled: true       # 是否开放dashboard
+  listen: 127.0.0.1   # 默认仅监听回环；桌面端会写入随机token
+  port: 8080          # 监听端口号
+  token: ""           # 为空时仅允许回环访问；远程访问必须设置强随机token
+  debug: false        # 仅显式开启时暴露/debug/pprof
+  # allowed_hosts:    # 非回环监听时显式允许的Host/Origin主机名
+  #   - chick.example
 #include common.yaml
+# 生产环境请在 include 之后覆盖 secret，为每台设备设置独立强随机值：
+# secret: "replace-with-at-least-16-random-bytes"
 rules: # rule列表
   #include rule.d/*.yaml

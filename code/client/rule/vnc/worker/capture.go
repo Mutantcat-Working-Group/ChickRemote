@@ -1,8 +1,6 @@
 package worker
 
 import (
-	"fmt"
-
 	"github.com/lwch/logging"
 	"org.mutantcat.chickreomte/code/client/rule/vnc/vncnetwork"
 )
@@ -13,7 +11,7 @@ func (worker *Worker) runCapture() vncnetwork.ImageData {
 		logging.Error("attach desktop: " + err.Error())
 		return vncnetwork.ImageData{
 			Ok:  false,
-			Msg: fmt.Sprintf("attach desktop: " + err.Error()),
+			Msg: "attach desktop: " + err.Error(),
 		}
 	}
 	defer detach()
@@ -22,7 +20,7 @@ func (worker *Worker) runCapture() vncnetwork.ImageData {
 		logging.Error("screenshot: " + err.Error())
 		return vncnetwork.ImageData{
 			Ok:  false,
-			Msg: fmt.Sprintf("screenshot: " + err.Error()),
+			Msg: "screenshot: " + err.Error(),
 		}
 	}
 	data := make([]byte, len(img.Pix))

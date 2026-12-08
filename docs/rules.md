@@ -14,7 +14,7 @@
 | `local_addr` | 控制端 Web 入口监听地址；建议 `127.0.0.1` |
 | `local_port` | 可选的 Web 入口端口；省略或为 `0` 时动态分配 |
 
-规则端口提供的是本地 HTTP / WebSocket 服务，并非 SSH、RDP 或标准 VNC 协议端口。不要与管理面板或其他规则的端口冲突。管理页面和规则入口没有独立登录认证，不应直接对公网开放。
+规则端口提供的是本地 HTTP / WebSocket 服务，并非 SSH、RDP 或标准 VNC 协议端口。不要与管理面板或其他规则的端口冲突。CLI 默认不提供独立登录认证；桌面端会生成 dashboard token，并通过同源 cookie 保护管理页面和规则入口。Shell、VNC 和 code-server 会话在空闲 30 分钟后自动关闭。任何入口都不应直接对公网开放。
 
 ## Shell 规则
 
@@ -45,7 +45,7 @@
 `fps` 为请求的每秒截屏次数，省略或设为 `0` 时使用 `10`，超过 `50` 时按 `50` 处理。实际帧率受屏幕尺寸、网络与系统性能影响。
 
 - 受控端创建子进程执行截图及键鼠操作，主进程在本机 `127.0.0.1:6155` 至 `127.0.0.1:6955` 中选择端口通信，不需要向公网开放该范围。
-- 现有后端不支持 Windows / Linux ARM。macOS 使用 ScreenCaptureKit，要求 macOS 14+，支持 Intel 和 Apple Silicon；Linux 截图要求 X11。macOS requires 14+; Linux capture requires X11.
+- Windows VNC 后端仍不支持。Linux ARM64 使用纯 Go X11 实现（`CGO_ENABLED=0`），已覆盖 ASCII 和常用特殊键；AppImage 会构建，但真实硬件、权限和图形会话兼容性仍需验证。macOS 使用 ScreenCaptureKit，要求 macOS 14+，支持 Intel 和 Apple Silicon；Linux 截图要求 X11。
 - macOS 需授予屏幕录制、辅助功能等权限；其他系统也需具备可访问的图形会话。
 - Windows RDP 最小化或断开后的捕获行为取决于系统与会话状态，部署时应验证[系统服务模式](startup.md#注册系统服务)下的行为。
 - 旧版 Windows 的 Ctrl+Alt+Del 模拟还可能需要配置软件安全注意序列（SAS）策略，应由管理员按实际系统版本评估。
@@ -60,6 +60,8 @@
   # local_port: 8083
 ```
 
-受控端需自行安装 [code-server](https://github.com/coder/code-server) 并加入运行客户端的用户或系统服务的 `PATH`。它不会随小鸡远程自动安装。工作目录数据位置由客户端 `codedir` 控制；相对路径基于客户端可执行文件目录，而非配置文件目录。
+受控端需自行安装 [code-server](https://github.com/coder/code-server) 并加入运行客户端的用户或系统服务的 `PATH`。它不会随小鸡远程自动安装。工作目录数据位置由客户端 `codedir` 控制；相对路径基于客户端可执行文件目录，而非配置文件目录。每个 workspace 使用独立的 `codedir/<规则名>/<会话 ID>` 目录，避免并发实例共享 code-server 配置；旧版 `codedir/<规则名>` 下的数据不会自动迁移。
+
+HTTP 请求体按 32KiB 分片传输，协议上限为 64MiB；受控端默认总组装预算为 16MiB、最多同时处理 8 个请求，超限返回 `413` 或 `503`。workspace 空闲 30 分钟后会自动关闭。
 
 配置变更后需重启客户端。跨机器访问 Web 入口时，应使用 VPN 或带认证的反向代理，同时限制对原始规则端口的直接访问。

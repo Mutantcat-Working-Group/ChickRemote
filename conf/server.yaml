@@ -1,5 +1,15 @@
 listen: 6154 # 监听端口号
 #include common.yaml
+# 建议为每台设备配置独立密钥，并在 include common.yaml 之前覆盖全局 secret：
+# client_secrets:
+#   local: "replace-with-at-least-16-random-bytes"
+#   remote: "replace-with-another-independent-secret"
+# 限制调用方允许连接的目标客户端（未列出的调用方保持兼容行为，允许所有目标）：
+# allowed_targets:
+#   local:
+#     - remote
+#   remote:
+#     - local
 #tls:
 #  key: /dir/to/tls/key/file # tls密钥
 #  crt: /dir/to/tls/crt/file # tls证书

@@ -11,6 +11,8 @@ pub struct Settings {
     pub target: String,
     pub tls: bool,
     pub dashboard_port: u16,
+    #[serde(default)]
+    pub dashboard_token: String,
 }
 
 impl Default for Settings {
@@ -22,11 +24,31 @@ impl Default for Settings {
             target: String::new(),
             tls: true,
             dashboard_port: 8080,
+            dashboard_token: String::new(),
         }
     }
 }
 
+fn generate_dashboard_token() -> Result<String, String> {
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes).map_err(|e| format!("Cannot generate dashboard token: {e}"))?;
+    let mut token = String::with_capacity(bytes.len() * 2);
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for byte in bytes {
+        token.push(HEX[(byte >> 4) as usize] as char);
+        token.push(HEX[(byte & 0x0f) as usize] as char);
+    }
+    Ok(token)
+}
+
 impl Settings {
+    pub fn ensure_dashboard_token(&mut self) -> Result<(), String> {
+        if self.dashboard_token.is_empty() {
+            self.dashboard_token = generate_dashboard_token()?;
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         let valid_id = |s: &str| {
             !s.is_empty()
@@ -67,6 +89,17 @@ impl Settings {
         if self.dashboard_port < 1024 {
             return Err("Dashboard port must be between 1024 and 65535".into());
         }
+        if !(16..=256).contains(&self.dashboard_token.len())
+            || !self
+                .dashboard_token
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
+        {
+            return Err(
+                "Dashboard token must contain 16-256 letters, numbers, dashes or underscores"
+                    .into(),
+            );
+        }
         Ok(())
     }
 
@@ -80,7 +113,7 @@ impl Settings {
         };
         json!({"id":self.id, "server":self.server, "secret":self.secret,
             "ssl":{"enabled":self.tls,"insecure":false},
-            "dashboard":{"enabled":true,"listen":"127.0.0.1","port":self.dashboard_port},
+            "dashboard":{"enabled":true,"listen":"127.0.0.1","port":self.dashboard_port,"token":self.dashboard_token},
             "link":{"read_timeout":"5s","write_timeout":"5s"},
             "log":{"dir":dir.join("logs"),"size":"10M","rotate":3},
             "codedir":dir.join("code"), "rules":rules})
@@ -99,6 +132,7 @@ mod tests {
             target: "remote".into(),
             tls: true,
             dashboard_port: 8080,
+            dashboard_token: generate_dashboard_token().unwrap(),
         }
     }
     #[test]
@@ -121,6 +155,33 @@ mod tests {
         config.target = config.id.clone();
         assert!(config.validate().is_err());
     }
+    #[test]
+    fn dashboard_config_contains_unique_url_safe_token() {
+        let first = valid().engine_config(std::path::Path::new("/tmp"));
+        let second = valid().engine_config(std::path::Path::new("/tmp"));
+        let token = first["dashboard"]["token"].as_str().unwrap();
+        assert_eq!(token.len(), 64);
+        assert!(token.bytes().all(|byte| byte.is_ascii_hexdigit()));
+        assert_ne!(token, second["dashboard"]["token"].as_str().unwrap());
+    }
+
+    #[test]
+    fn legacy_settings_without_dashboard_token_can_migrate() {
+        let mut settings: Settings = serde_json::from_value(json!({
+            "id": "local",
+            "server": "localhost:6154",
+            "secret": "a sufficiently long secret",
+            "target": "remote",
+            "tls": true,
+            "dashboard_port": 8080
+        }))
+        .unwrap();
+        assert!(settings.dashboard_token.is_empty());
+        settings.ensure_dashboard_token().unwrap();
+        assert_eq!(settings.dashboard_token.len(), 64);
+        assert!(settings.validate().is_ok());
+    }
+
     #[test]
     fn generated_config_quotes_values_and_limits_listeners() {
         let mut config = valid();

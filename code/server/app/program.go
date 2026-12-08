@@ -15,7 +15,8 @@ import (
 )
 
 type program struct {
-	cfg *global.Configure
+	cfg  *global.Configure
+	cert *tls.Certificate
 }
 
 func newProgram() *program {
@@ -28,6 +29,13 @@ func (p *program) setConfigure(cfg *global.Configure) *program {
 }
 
 func (p *program) Start(s service.Service) error {
+	if p.cfg != nil {
+		cert, err := p.loadCertificate()
+		if err != nil {
+			return err
+		}
+		p.cert = cert
+	}
 	go p.run()
 	return nil
 }
@@ -56,22 +64,48 @@ func (p *program) run() {
 	// 	http.ListenAndServe(":7878", nil)
 	// }()
 
-	var l net.Listener
-	if len(p.cfg.TLSCrt) > 0 && len(p.cfg.TLSKey) > 0 {
-		cert, err := tls.LoadX509KeyPair(p.cfg.TLSCrt, p.cfg.TLSKey)
-		runtime.Assert(err)
-		l, err = tls.Listen("tcp", fmt.Sprintf(":%d", p.cfg.Listen), &tls.Config{
-			Certificates: []tls.Certificate{cert},
-		})
-		runtime.Assert(err)
-		logging.Info("listen on %d", p.cfg.Listen)
-	} else {
-		var err error
-		l, err = net.Listen("tcp", fmt.Sprintf(":%d", p.cfg.Listen))
-		runtime.Assert(err)
-	}
-
+	l, err := p.listen()
+	runtime.Assert(err)
+	logging.Info("listen on %d", p.cfg.Listen)
 	p.serve(l)
+}
+
+func (p *program) listen() (net.Listener, error) {
+	enabled, err := p.cfg.TLSMode()
+	if err != nil {
+		return nil, err
+	}
+	addr := fmt.Sprintf(":%d", p.cfg.Listen)
+	if !enabled {
+		return net.Listen("tcp", addr)
+	}
+	cert := p.cert
+	if cert == nil {
+		loaded, err := tls.LoadX509KeyPair(p.cfg.TLSCrt, p.cfg.TLSKey)
+		if err != nil {
+			return nil, err
+		}
+		cert = &loaded
+	}
+	return tls.Listen("tcp", addr, &tls.Config{
+		Certificates: []tls.Certificate{*cert},
+		MinVersion:   tls.VersionTLS12,
+	})
+}
+
+func (p *program) loadCertificate() (*tls.Certificate, error) {
+	enabled, err := p.cfg.TLSMode()
+	if err != nil {
+		return nil, err
+	}
+	if !enabled {
+		return nil, nil
+	}
+	cert, err := tls.LoadX509KeyPair(p.cfg.TLSCrt, p.cfg.TLSKey)
+	if err != nil {
+		return nil, fmt.Errorf("load TLS certificate: %w", err)
+	}
+	return &cert, nil
 }
 
 func (p *program) Stop(s service.Service) error {

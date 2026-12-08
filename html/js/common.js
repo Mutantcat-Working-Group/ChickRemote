@@ -2,6 +2,15 @@ function arg(key) {
     var url = new URL(location.href);
     return decodeURIComponent(url.searchParams.get(key));
 }
+function withToken(url) {
+    var token = new URL(location.href).searchParams.get('token');
+    if (!token) {
+        return url;
+    }
+    var target = new URL(url, location.href);
+    target.searchParams.set('token', token);
+    return target.toString();
+}
 function escape(htmlStr) {
     return htmlStr.replace(/&/g, "&amp;")
           .replace(/</g, "&lt;")

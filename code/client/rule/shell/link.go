@@ -4,6 +4,8 @@ import (
 	"io"
 	"os"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/lwch/logging"
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -15,11 +17,13 @@ import (
 
 // Link shell link
 type Link struct {
-	closeOnce sync.Once
-	parent    *Shell
-	id        string // link id
-	target    string // target id
-	remote    *conn.Conn
+	// Keep atomic int64 first for alignment on 32-bit platforms.
+	lastActivity int64
+	closeOnce    sync.Once
+	parent       *Shell
+	id           string // link id
+	target       string // target id
+	remote       *conn.Conn
 	// in remote
 	pid    int
 	stdin  io.WriteCloser
@@ -35,6 +39,10 @@ type Link struct {
 // GetID get link id
 func (link *Link) GetID() string {
 	return link.id
+}
+
+func (link *Link) touch() {
+	atomic.StoreInt64(&link.lastActivity, time.Now().UnixNano())
 }
 
 // GetBytes get send and recv bytes
@@ -75,11 +83,15 @@ func (link *Link) Close(send bool) {
 				p.Kill()
 			}
 		}
-		if send {
+		if send && link.remote != nil {
 			link.remote.SendDisconnect(link.target, link.id)
 		}
-		link.parent.remove(link.id)
-		link.remote.ChanClose(link.id)
+		if link.parent != nil {
+			link.parent.remove(link.id)
+		}
+		if link.remote != nil {
+			link.remote.ChanClose(link.id)
+		}
 	})
 }
 
@@ -98,6 +110,7 @@ func (link *Link) remoteRead() {
 		if msg == nil {
 			return
 		}
+		link.touch()
 		data, _ := proto.Marshal(msg)
 		link.recordReceived(uint64(len(data)))
 		switch msg.GetXType() {
@@ -142,6 +155,7 @@ func (link *Link) localRead() {
 		}
 		logging.Debug("link %s on shell %s read from local %d bytes",
 			link.id, link.parent.Name, n)
+		link.touch()
 		send := link.remote.SendShellData(link.target, link.id, data)
 		link.recordSent(send)
 	}
@@ -155,5 +169,6 @@ func (link *Link) SendData(data []byte) {
 
 // SendResize send resize message
 func (link *Link) SendResize(rows, cols uint32) {
+	link.touch()
 	link.remote.SendShellResize(link.target, link.id, rows, cols)
 }

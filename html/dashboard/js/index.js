@@ -40,7 +40,7 @@ var page = {
                 case 'vnc':
                 case 'code-server':
                     op.append($('<a>').attr({
-                        href: '/terminal.html?name=' + encodeURIComponent(rule.name),
+                        href: withToken('/terminal.html?name=' + encodeURIComponent(rule.name)),
                         target: '_blank',
                         rel: 'noopener'
                     }).text('连接'));

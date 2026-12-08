@@ -1,7 +1,8 @@
 package code
 
 import (
-	"io/ioutil"
+	"context"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -10,20 +11,36 @@ import (
 	"org.mutantcat.chickreomte/code/network"
 )
 
-// SendRequest send request from local node
+// SendRequest send request from local node. Bodies are split into fragments
+// that fit the existing code_request transport without truncation.
 func (ws *Workspace) SendRequest(r *http.Request) (uint64, error) {
+	if err := checkRequestBodySize(r.ContentLength); err != nil {
+		return 0, err
+	}
 	reqID := atomic.AddUint64(&ws.requestID, 1)
-	body, err := ioutil.ReadAll(r.Body)
-	if err != nil {
-		logging.Error("send request for workspace [%s] [%s]: %v", ws.id, ws.name, err)
+	var body []byte
+	if r.Body != nil {
+		var err error
+		body, err = io.ReadAll(io.LimitReader(r.Body, maxCodeRequestBody+1))
+		if err != nil {
+			logging.Error("send request for workspace [%s] [%s]: %v", ws.id, ws.name, err)
+			return 0, err
+		}
+	}
+	if err := checkRequestBodySize(int64(len(body))); err != nil {
 		return 0, err
 	}
 	ws.Lock()
 	ws.onMessage[reqID] = make(chan *network.Msg, 1024)
 	ws.Unlock()
-	send := ws.remote.SendCodeRequest(ws.target, ws.id, reqID,
+	send, err := sendRequestFragments(r.Context(), ws.remote, ws.target, ws.id, reqID,
 		r.Method, r.URL.RequestURI(), body, r.Header)
 	ws.recordSent(send)
+	if err != nil {
+		ws.closeMessage(reqID)
+		logging.Error("send request for workspace [%s] [%s]: %v", ws.id, ws.name, err)
+		return 0, err
+	}
 	return reqID, nil
 }
 
@@ -47,8 +64,33 @@ func (ws *Workspace) SendConnect(r *http.Request) (uint64, error) {
 	hdr.Del("Connection")
 	hdr.Del("Upgrade")
 
-	send := ws.remote.SendCodeConnect(ws.target, ws.id, reqID,
+	send, err := sendConnect(r.Context(), ws.remote, ws.target, ws.id, reqID,
 		r.URL.RequestURI(), hdr)
 	ws.recordSent(send)
+	if err != nil {
+		ws.closeMessage(reqID)
+		return 0, err
+	}
 	return reqID, nil
+}
+
+type codeConnectSender interface {
+	SendCodeConnectWithError(to, linkID string, requestID uint64, uri string, header http.Header) (uint64, error)
+}
+
+func sendConnect(ctx context.Context, sender codeConnectSender, to, linkID string,
+	requestID uint64, uri string, header http.Header) (uint64, error) {
+	select {
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	default:
+	}
+	send, err := sender.SendCodeConnectWithError(to, linkID, requestID, uri, header)
+	if err != nil {
+		return send, err
+	}
+	if send == 0 {
+		return 0, errCodeRequestNotSent
+	}
+	return send, nil
 }

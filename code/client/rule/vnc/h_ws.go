@@ -111,6 +111,7 @@ func (v *VNC) localRead(ctx context.Context, local *websocket.Conn, link *Link) 
 			logging.Error("unmarshal: %v", err)
 			return
 		}
+		link.touch()
 		switch msg.Action {
 		case "mouse":
 			link.mouseEvent(data)

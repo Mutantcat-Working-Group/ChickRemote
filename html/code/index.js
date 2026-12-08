@@ -10,9 +10,10 @@ var page = {
         setInterval(page.update_info, page.secs*1000);
     },
     connect: function() {
-        $.get('/new', function(ret) {
-            page.name = ret;
-            $('#code').attr('src', `/forward/${page.name}/`);
+        $.post('/new', function(ret) {
+            page.name = ret.name;
+            page.id = ret.id;
+            $('#code').attr('src', `/forward/${encodeURIComponent(page.name)}/?chickreomte_connection_id=${encodeURIComponent(page.id)}`);
         });
     },
     update_info: function() {

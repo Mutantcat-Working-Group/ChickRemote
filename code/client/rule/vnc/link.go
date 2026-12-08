@@ -6,6 +6,7 @@ import (
 	"image/draw"
 	"image/jpeg"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lwch/logging"
@@ -22,18 +23,21 @@ const (
 
 // Link vnc link
 type Link struct {
-	closeOnce  sync.Once
-	settingsMu sync.Mutex
-	parent     *VNC
-	id         string // link id
-	target     string // target id
-	remote     *conn.Conn
+	// Keep atomic int64 first for alignment on 32-bit platforms.
+	lastActivity int64
+	closeOnce    sync.Once
+	settingsMu   sync.Mutex
+	parent       *VNC
+	id           string // link id
+	target       string // target id
+	remote       *conn.Conn
 	// vnc
 	ps         *process.Process
 	quality    uint32
 	showCursor bool
 	img        *image.RGBA
 	// runtime
+	statsMu    sync.RWMutex
 	sendBytes  uint64
 	recvBytes  uint64
 	sendPacket uint64
@@ -47,14 +51,36 @@ func (link *Link) GetID() string {
 	return link.id
 }
 
+func (link *Link) touch() {
+	atomic.StoreInt64(&link.lastActivity, time.Now().UnixNano())
+}
+
 // GetBytes get send and recv bytes
 func (link *Link) GetBytes() (uint64, uint64) {
+	link.statsMu.RLock()
+	defer link.statsMu.RUnlock()
 	return link.recvBytes, link.sendBytes
 }
 
 // GetPackets get send and recv packets
 func (link *Link) GetPackets() (uint64, uint64) {
+	link.statsMu.RLock()
+	defer link.statsMu.RUnlock()
 	return link.recvPacket, link.sendPacket
+}
+
+func (link *Link) recordSent(n uint64) {
+	link.statsMu.Lock()
+	link.sendBytes += n
+	link.sendPacket++
+	link.statsMu.Unlock()
+}
+
+func (link *Link) recordReceived(n uint64) {
+	link.statsMu.Lock()
+	link.recvBytes += n
+	link.recvPacket++
+	link.statsMu.Unlock()
 }
 
 // SetQuality transfer quality
@@ -104,6 +130,7 @@ func (link *Link) remoteRead() {
 		if msg == nil {
 			return
 		}
+		link.touch()
 		switch msg.GetXType() {
 		case network.Msg_vnc_ctrl:
 			ctrl := msg.GetVctrl()
@@ -180,11 +207,15 @@ func (link *Link) Close(send bool) {
 		if link.ps != nil {
 			link.ps.Close()
 		}
-		if send {
+		if send && link.remote != nil {
 			link.remote.SendDisconnect(link.target, link.id)
 		}
-		link.parent.remove(link.id)
-		link.remote.ChanClose(link.id)
+		if link.parent != nil {
+			link.parent.remove(link.id)
+		}
+		if link.remote != nil {
+			link.remote.ChanClose(link.id)
+		}
 	})
 }
 

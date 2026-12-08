@@ -25,7 +25,7 @@ var page = {
     connect: function() {
         var quality = $('#quality').val();
         var show_cursor = $('#show-cursor').prop('checked');
-        $.get('/new?quality='+quality+'&show_cursor='+show_cursor, function(ret) {
+        $.post('/new?quality='+quality+'&show_cursor='+show_cursor, function(ret) {
             page.id = ret;
             page.ws = new WebSocket('ws://'+location.host+'/ws/'+ret);
             page.ws.onmessage = page.render;

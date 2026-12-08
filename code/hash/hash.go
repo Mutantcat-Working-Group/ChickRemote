@@ -41,3 +41,31 @@ func (h *Hasher) Hash() []byte {
 	ret := h.h.Sum(nil)
 	return ret
 }
+
+// SignHandshake signs a server challenge together with the authenticated
+// client identity and timestamp. Length prefixes keep the encoding
+// unambiguous even when identities or nonces contain arbitrary bytes.
+func (h *Hasher) SignHandshake(nonce []byte, clientID string, timestamp int64) []byte {
+	h.Lock()
+	defer h.Unlock()
+	h.h.Reset()
+	writeHandshakePart(h.h, nonce)
+	writeHandshakePart(h.h, []byte(clientID))
+	var buf [8]byte
+	binary.BigEndian.PutUint64(buf[:], uint64(timestamp))
+	h.h.Write(buf[:])
+	return h.h.Sum(nil)
+}
+
+// VerifyHandshake verifies a handshake MAC in constant time.
+func (h *Hasher) VerifyHandshake(nonce []byte, clientID string, timestamp int64, mac []byte) bool {
+	want := h.SignHandshake(nonce, clientID, timestamp)
+	return hmac.Equal(want, mac)
+}
+
+func writeHandshakePart(h hash.Hash, data []byte) {
+	var size [4]byte
+	binary.BigEndian.PutUint32(size[:], uint32(len(data)))
+	h.Write(size[:])
+	h.Write(data)
+}

@@ -17,6 +17,7 @@ use tauri::{Manager, State};
 struct Runtime {
     engine: Engine,
     port: Option<u16>,
+    dashboard_token: Option<String>,
 }
 type Shared = Mutex<Runtime>;
 
@@ -33,13 +34,22 @@ fn data_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 
 fn private_write(path: &Path, data: &[u8]) -> Result<(), String> {
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    options.write(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
     let mut file = options.open(path).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // OpenOptions::mode only applies when creating a file. Normalize an
+        // existing file before truncating or writing any new secret bytes.
+        file.set_permissions(fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+    file.set_len(0).map_err(|e| e.to_string())?;
     file.write_all(data).map_err(|e| e.to_string())?;
     file.sync_all().map_err(|e| e.to_string())
 }
@@ -58,12 +68,13 @@ fn load_settings(app: tauri::AppHandle) -> Result<Settings, String> {
 fn save_settings(
     app: tauri::AppHandle,
     state: State<Shared>,
-    settings: Settings,
+    mut settings: Settings,
 ) -> Result<(), String> {
     let mut runtime = state.lock().map_err(|e| e.to_string())?;
     if runtime.engine.running()? {
         return Err("Stop the client before changing settings".into());
     }
+    settings.ensure_dashboard_token()?;
     settings.validate()?;
     private_write(
         &data_dir(&app)?.join("settings.json"),
@@ -77,11 +88,16 @@ fn start_client(app: tauri::AppHandle, state: State<Shared>) -> Result<(), Strin
     if runtime.engine.running()? {
         return Err("Client is already running".into());
     }
-    let settings = load_settings(app.clone())?;
+    let mut settings = load_settings(app.clone())?;
+    settings.ensure_dashboard_token()?;
     settings.validate()?;
+    let dir = data_dir(&app)?;
+    private_write(
+        &dir.join("settings.json"),
+        &serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?,
+    )?;
     let listener = std::net::TcpListener::bind(("127.0.0.1", settings.dashboard_port))
         .map_err(|e| format!("Dashboard port unavailable: {e}"))?;
-    let dir = data_dir(&app)?;
     let config_path = dir.join("client.yaml");
     // JSON is valid YAML, and structured serialization prevents YAML injection.
     private_write(
@@ -121,9 +137,13 @@ fn start_client(app: tauri::AppHandle, state: State<Shared>) -> Result<(), Strin
             ),
         );
     }
+    // Keep the reservation through config/log setup and release it immediately
+    // before spawn. The Go sidecar cannot inherit this listener, so a competing
+    // process can still win the final race; startup status/logs report that loss.
     drop(listener);
     runtime.engine.start(command)?;
     runtime.port = Some(settings.dashboard_port);
+    runtime.dashboard_token = Some(settings.dashboard_token);
     Ok(())
 }
 
@@ -132,6 +152,7 @@ fn stop_client(state: State<Shared>) -> Result<(), String> {
     let mut runtime = state.lock().map_err(|e| e.to_string())?;
     runtime.engine.stop()?;
     runtime.port = None;
+    runtime.dashboard_token = None;
     Ok(())
 }
 
@@ -175,6 +196,10 @@ fn client_status(app: tauri::AppHandle, state: State<Shared>) -> Result<Status, 
     })
 }
 
+fn dashboard_url(port: u16, token: &str) -> String {
+    format!("http://127.0.0.1:{port}/?token={token}")
+}
+
 #[tauri::command]
 fn open_dashboard(state: State<Shared>) -> Result<(), String> {
     let mut runtime = state.lock().map_err(|e| e.to_string())?;
@@ -182,7 +207,48 @@ fn open_dashboard(state: State<Shared>) -> Result<(), String> {
         return Err("Client is not running".into());
     }
     let port = runtime.port.ok_or("Dashboard is unavailable")?;
-    open::that(format!("http://127.0.0.1:{port}")).map_err(|e| e.to_string())
+    let token = runtime
+        .dashboard_token
+        .as_deref()
+        .ok_or("Dashboard is unavailable")?;
+    open::that(dashboard_url(port, token)).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dashboard_url_carries_the_token() {
+        assert_eq!(
+            dashboard_url(8080, "0123456789abcdef"),
+            "http://127.0.0.1:8080/?token=0123456789abcdef"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn private_write_tightens_existing_file_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "chickreomte-private-write-{}-{nonce}.json",
+            std::process::id()
+        ));
+        fs::write(&path, b"old").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        private_write(&path, b"new").unwrap();
+
+        let metadata = fs::metadata(&path).unwrap();
+        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        let _ = fs::remove_file(path);
+    }
 }
 
 pub fn run() {

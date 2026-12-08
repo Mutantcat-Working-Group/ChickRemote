@@ -14,8 +14,14 @@ import (
 
 // New new vnc
 func (v *VNC) New(conn *conn.Conn, w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
 	if link := v.GetLink(); link != nil {
-		link.Close(true)
+		http.Error(w, "VNC link already active", http.StatusConflict)
+		return
 	}
 	q := r.FormValue("quality")
 	s := r.FormValue("show_cursor")
@@ -34,7 +40,11 @@ func (v *VNC) New(conn *conn.Conn, w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	link := v.NewLink(id, v.cfg.Target, nil, conn).(*Link)
+	link, err := v.NewLinkWithError(id, v.cfg.Target, nil, conn)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusConflict)
+		return
+	}
 	ready := false
 	defer func() {
 		if !ready {

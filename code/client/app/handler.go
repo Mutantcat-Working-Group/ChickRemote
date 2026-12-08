@@ -37,13 +37,21 @@ func (p *program) shellCreate(mgr *rule.Mgr, conn *conn.Conn, msg *network.Msg) 
 			Exec:   create.GetCshell().GetExec(),
 			Env:    create.GetCshell().GetEnv(),
 		}, p.cfg.ReadTimeout, p.cfg.WriteTimeout)
-		mgr.Add(tn.(rule.Rule))
+		if !mgr.Add(tn.(rule.Rule)) {
+			conn.SendConnectError(msg.GetFrom(), msg.GetLinkId(), "invalid, duplicate, or too many shell rules")
+			return
+		}
 	}
-	lk := tn.NewLink(msg.GetLinkId(), msg.GetFrom(), nil, conn).(*shell.Link)
+	sh := tn.(*shell.Shell)
+	lk, err := sh.NewLinkWithError(msg.GetLinkId(), msg.GetFrom(), nil, conn)
+	if err != nil {
+		conn.SendConnectError(msg.GetFrom(), msg.GetLinkId(), err.Error())
+		return
+	}
 	logging.Info("create link %s for shell rule [%s] from %s to %s",
 		msg.GetLinkId(), create.GetName(),
 		msg.GetFrom(), p.cfg.ID)
-	err := lk.Exec()
+	err = lk.Exec()
 	if err != nil {
 		logging.Error("create shell failed: %v", err)
 		conn.SendConnectError(msg.GetFrom(), msg.GetLinkId(), err.Error())
@@ -64,15 +72,23 @@ func (p *program) vncCreate(confDir string, mgr *rule.Mgr, conn *conn.Conn, msg 
 			Type:   "vnc",
 			Fps:    create.GetCvnc().GetFps(),
 		}, p.cfg.ReadTimeout, p.cfg.WriteTimeout)
-		mgr.Add(tn.(rule.Rule))
+		if !mgr.Add(tn.(rule.Rule)) {
+			conn.SendConnectError(msg.GetFrom(), msg.GetLinkId(), "invalid, duplicate, or too many VNC rules")
+			return
+		}
 	}
-	lk := tn.NewLink(msg.GetLinkId(), msg.GetFrom(), nil, conn).(*vnc.Link)
+	v := tn.(*vnc.VNC)
+	lk, err := v.NewLinkWithError(msg.GetLinkId(), msg.GetFrom(), nil, conn)
+	if err != nil {
+		conn.SendConnectError(msg.GetFrom(), msg.GetLinkId(), err.Error())
+		return
+	}
 	logging.Info("create link %s for vnc rule [%s] from %s to %s",
 		msg.GetLinkId(), create.GetName(),
 		msg.GetFrom(), p.cfg.ID)
 	lk.SetQuality(create.GetCvnc().GetQuality())
 	lk.SetCursor(create.GetCvnc().GetCursor())
-	err := lk.Fork(confDir)
+	err = lk.Fork(confDir)
 	if err != nil {
 		logging.Error("create vnc failed: %v", err)
 		conn.SendConnectError(msg.GetFrom(), msg.GetLinkId(), err.Error())
@@ -100,13 +116,21 @@ func (p *program) codeCreate(confDir string, mgr *rule.Mgr, conn *conn.Conn, msg
 			Target: msg.GetFrom(),
 			Type:   "code-server",
 		}, p.cfg.ReadTimeout, p.cfg.WriteTimeout)
-		mgr.Add(tn.(rule.Rule))
+		if !mgr.Add(tn.(rule.Rule)) {
+			conn.SendConnectError(msg.GetFrom(), msg.GetLinkId(), "invalid, duplicate, or too many code-server rules")
+			return
+		}
 	}
-	workspace := tn.NewLink(msg.GetLinkId(), msg.GetFrom(), nil, conn).(*code.Workspace)
+	cs := tn.(*code.Code)
+	workspace, err := cs.NewLinkWithError(msg.GetLinkId(), msg.GetFrom(), nil, conn)
+	if err != nil {
+		conn.SendConnectError(msg.GetFrom(), msg.GetLinkId(), err.Error())
+		return
+	}
 	logging.Info("create link %s for code-server rule [%s] from %s to %s",
 		msg.GetLinkId(), create.GetName(),
 		msg.GetFrom(), p.cfg.ID)
-	err := workspace.Exec(p.cfg.CodeDir)
+	err = workspace.Exec(p.cfg.CodeDir)
 	if err != nil {
 		logging.Error("create code-server failed: %v", err)
 		conn.SendConnectError(msg.GetFrom(), msg.GetLinkId(), err.Error())

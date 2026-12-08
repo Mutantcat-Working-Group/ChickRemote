@@ -11,7 +11,7 @@
 ### 1. Overview
 
 - ChickReomte (小鸡远程) is a **self-hosted remote host management tool**. A Go relay server and clients provide browser access to remote terminals, desktops, and code-server development environments.
-- Version **1.0.20260920** includes a Tauri 2 desktop client, command-line client and web dashboard. Desktop installers bundle the Go client; users do not need Go, Rust or Node.js.
+- Version **1.0.20261208** includes a Tauri 2 desktop client, command-line client and web dashboard. Desktop installers bundle the Go client; users do not need Go, Rust or Node.js.
 - The same client program can act as either a controlling or a controlled device, differentiated by configuration alone; deployment is flexible and data never passes through a third-party service.
 - **Publisher** Mutantcat Working Group (mutantcat.org) · GitHub: https://github.com/Mutantcat-Working-Group
 
@@ -58,7 +58,7 @@ The full design is described in [Architecture and Implementation](docs/desc.md).
 
 #### Platforms and Known Limitations
 
-- The project includes Linux, Windows, and macOS implementations, with different capabilities. The current VNC backend does not support Windows / Linux ARM.
+- The project includes Linux, Windows, and macOS implementations, with different capabilities. Windows VNC remains unsupported. The Linux ARM64 AppImage uses a `CGO_ENABLED=0` pure-Go X11 sidecar with ASCII and common special-key coverage; validate real hardware and graphical-session compatibility before deployment.
 - **macOS**: a local MIT-licensed capture patch uses ScreenCaptureKit with modern SDKs, requiring macOS 14+. Intel and Apple Silicon are supported.
 - **Windows**: web asset directories use symbolic links. Preserve these when checking out the repository, or replace them with their actual target files / directories.
 - **code-server**: install it on the remote host and add it to `PATH`; it is not installed automatically by this project.
@@ -74,6 +74,7 @@ Download the package for your platform from **[Releases](https://github.com/Muta
 | macOS | Apple Silicon / ARM64 | `.dmg` | macOS 14+, ad-hoc signed |
 | macOS | Intel / x64 | `.dmg` | macOS 14+, ad-hoc signed |
 | Linux | x64 | `.AppImage` | Executable permission, FUSE 2; X11 for remote capture |
+| Linux | ARM64 | `.AppImage` | Pure-Go sidecar without cgo; X11 for remote capture, hardware validation recommended |
 
 Desktop installers bundle the Go client, so Go, Rust or Node.js are not required. Each Release includes `SHA256SUMS.txt` for verifying downloaded files.
 
@@ -83,13 +84,13 @@ Notes:
 - Windows SmartScreen warnings are also possible.
 - Linux remote capture uses X11 and therefore needs the corresponding OS permissions.
 
-Installers are built by native runners and published only after launch checks, macOS ad-hoc signing and SHA-256 verification. Pushing a `v*` version tag makes GitHub Actions build the packages and upload them to the Release; manual workflow runs only produce CI artifacts and never publish a version.
+Installers are built by native runners for six platforms and published only after launch checks, macOS ad-hoc signing and SHA-256 verification. Pushing a `v*` version tag makes GitHub Actions build the packages and upload them to the Release; only the highest version tag is marked `latest`, and older tags do not take that marker back. Manual workflow runs only produce CI artifacts and never publish a version.
 
 ### 5. Quick Start
 
 #### 1. Start the Desktop Client
 
-Enter a unique device ID, relay address, shared secret and optional target ID, then start the client and open sessions. Leave the target empty on a controlled device. Deploy a relay first; no public relay is bundled. TLS is enabled by default and must match the relay configuration. Grant Screen Recording and Accessibility permissions on controlled Macs.
+Enter a unique device ID, relay address, device secret and optional target ID, then start the client and open sessions. Leave the target empty on a controlled device. Deploy a relay first; no public relay is bundled. TLS is enabled by default and must match the relay configuration. Grant Screen Recording and Accessibility permissions on controlled Macs.
 
 Settings and logs live in the user's application data directory. The interface supports Chinese and English. Desktop settings create a VNC rule; advanced terminal and code-server rules remain available through CLI configuration. See the [desktop and release guide](docs/desktop.md).
 
@@ -107,9 +108,9 @@ Run these commands from the repository root with binaries built for your machine
 
 **Update the example configuration before starting:**
 
-- Replace `secret` in each machine's `common.yaml` with the same strong random secret. Never use the example value. You can generate one with `openssl rand -hex 32`; store it as a quoted YAML string.
+- Replace the example `secret` in each machine's `common.yaml` with a strong random value, generated for example with `openssl rand -hex 32` and stored as a quoted YAML string. For production, configure a separate secret per client in `server.yaml` under `client_secrets`; if you keep the global `secret`, all clients on the same relay must share it.
 - Point both clients' `server` settings to the same relay. Give each client a unique `id` and match each rule's `target` to the remote client's ID. The examples use `local` and `remote`.
-- Set `dashboard.listen` in `local.yaml` and `local_addr` in the rule files to `127.0.0.1`. The examples currently use `0.0.0.0`, which listens on all interfaces.
+- Keep `dashboard.listen` in `local.yaml` and `local_addr` in the rule files at `127.0.0.1`. Do not switch to `0.0.0.0` or another non-loopback address unless token authentication, Host/Origin checks, and network access controls are all configured.
 - Configure TLS before deploying across untrusted networks; do not use the plaintext examples unchanged.
 
 Configuration files use custom `#include` directives. Preserve `common.yaml`, `rule.d/`, and their relative directory layout when distributing configuration files. These directives are not ordinary YAML comments.
@@ -153,10 +154,11 @@ The server supports the same subcommands through `chickreomte-svr`. `--user` bel
 
 ### 6. Secure Deployment
 
-- The dashboard and Shell, VNC, and code-server endpoints **do not provide independent login authentication**. Do not expose them directly to the internet. Use loopback binding, a VPN, or an authenticated reverse proxy, and restrict direct access to the endpoints.
+- CLI dashboard, Shell, VNC, and code-server endpoints **do not provide independent login authentication by default**; the desktop generates a random dashboard token. Do not expose them directly to the internet. Use loopback binding, a VPN, or an authenticated reverse proxy, and restrict direct access to the endpoints.
 - Relay TLS protects client-to-relay traffic only. It does not automatically provide HTTPS or authentication for browser-facing endpoints.
 - Configure `tls.key` / `tls.crt` on the relay and set `ssl.enabled: true`, `ssl.insecure: false` on clients. Use trusted certificates and a matching server name.
 - Treat the shared secret as a credential granting host access. Distribute it only to trusted participants and restrict network access to the relay and local endpoints.
+- Prefer per-client credentials in the relay's `client_secrets` map and restrict reachable devices with `allowed_targets`; when omitted, the global `secret` and allow-all behavior remain for compatibility. Each desktop device still uses its own client secret.
 - Connect only to devices you own or are explicitly authorized to manage. Remove secrets and sensitive host information from logs, screenshots, and issues before sharing them.
 
 ### 7. Development Status
@@ -164,13 +166,13 @@ The server supports the same subcommands through `chickreomte-svr`. `--user` bel
 - [x] Web terminals, remote desktops and code-server forwarding
 - [x] Self-hosted relay and optional TLS transport
 - [x] Bilingual Tauri 2 desktop client with a bundled Go engine
-- [x] Windows NSIS, dual-architecture macOS DMGs and Linux AppImage
+- [x] Windows x64 / ARM64 NSIS, dual-architecture macOS DMGs and Linux x64 / ARM64 AppImages (six platforms)
 - [x] Version-tag-triggered CI packaging and Release publication
 - [x] Package launch checks, macOS ad-hoc signing and SHA-256 verification
 
 ### 8. Build from Source
 
-Install Git, Go, and the C/C++ toolchain and platform development libraries required by the client's native desktop dependencies. `go.mod` declares Go 1.18; actual build compatibility also depends on the platform, SDK, and dependency versions.
+Install Git, the latest Go 1.26 patch release (at least 1.26.11), and the C/C++ toolchain and platform development libraries required by the client's native desktop dependencies. The security dependency upgrade raised the `go.mod` language version to Go 1.26. CI uses the latest Go 1.26 patch and runs `govulncheck`.
 
 ```sh
 git clone https://github.com/Mutantcat-Working-Group/ChickRemote.git

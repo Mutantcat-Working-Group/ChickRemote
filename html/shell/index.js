@@ -5,7 +5,7 @@ var page = {
         });
         page.terminal.open(document.getElementById('terminal'));
         page.terminal.writeln('正在连接...');
-        $.get('/new', function(ret) {
+        $.post('/new', function(ret) {
             page.id = ret;
             page.websocket = new WebSocket('ws://'+location.host+'/ws/'+ret);
             page.websocket.onclose = page.onclose;

@@ -1,10 +1,12 @@
 package shell
 
 import (
-	"fmt"
+	"errors"
 	"net"
 	"net/http"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lwch/logging"
@@ -12,7 +14,15 @@ import (
 	"org.mutantcat.chickreomte/code/client/conn"
 	"org.mutantcat.chickreomte/code/client/global"
 	"org.mutantcat.chickreomte/code/client/rule"
+	"org.mutantcat.chickreomte/code/utils"
 )
+
+const (
+	DefaultMaxShellLinks = 64
+	ShellSessionIdleTTL  = 30 * time.Minute
+)
+
+var errTooManyShellLinks = errors.New("maximum shell link count reached")
 
 // Shell shell handler
 type Shell struct {
@@ -22,6 +32,9 @@ type Shell struct {
 	links        map[string]*Link
 	readTimeout  time.Duration
 	writeTimeout time.Duration
+	maxLinks     int
+	idleTimeout  time.Duration
+	manager      *rule.Mgr
 }
 
 // New new shell
@@ -32,22 +45,60 @@ func New(cfg *global.Rule, readTimeout, writeTimeout time.Duration) *Shell {
 		links:        make(map[string]*Link),
 		readTimeout:  readTimeout,
 		writeTimeout: writeTimeout,
+		maxLinks:     DefaultMaxShellLinks,
+		idleTimeout:  ShellSessionIdleTTL,
 	}
 }
 
 // NewLink new link
 func (shell *Shell) NewLink(id, remote string, localConn net.Conn, remoteConn *conn.Conn) rule.Link {
-	remoteConn.AddLink(id)
+	link, err := shell.NewLinkWithError(id, remote, localConn, remoteConn)
+	if err != nil {
+		return nil
+	}
+	return link
+}
+
+// NewLinkWithError creates a link without replacing an existing link.
+func (shell *Shell) NewLinkWithError(id, remote string, localConn net.Conn, remoteConn *conn.Conn) (*Link, error) {
+	shell.Lock()
+	if _, exists := shell.links[id]; exists {
+		shell.Unlock()
+		return nil, errors.New("duplicate shell link id")
+	}
+	if len(shell.links) >= shell.maxLinks {
+		shell.Unlock()
+		return nil, errTooManyShellLinks
+	}
+	if remoteConn != nil {
+		remoteConn.AddLink(id)
+	}
 	link := &Link{
 		parent: shell,
 		id:     id,
 		target: remote,
 		remote: remoteConn,
 	}
-	shell.Lock()
+	link.touch()
 	shell.links[link.id] = link
+	manager := shell.manager
 	shell.Unlock()
-	return link
+	if manager != nil {
+		manager.LinkAdded(shell)
+	}
+	return link, nil
+}
+
+// IsDynamic reports whether this rule was created by a remote request.
+func (shell *Shell) IsDynamic() bool {
+	return shell.cfg != nil && !shell.cfg.Configured
+}
+
+// SetManager attaches the lifecycle manager.
+func (shell *Shell) SetManager(mgr *rule.Mgr) {
+	shell.Lock()
+	shell.manager = mgr
+	shell.Unlock()
 }
 
 // GetName get shell rule name
@@ -103,6 +154,22 @@ func (shell *Shell) Handle(c *conn.Conn) {
 			logging.Error("close shell: %s, err=%v", shell.Name, err)
 		}
 	}()
+	if shell.cfg.LocalAddr == "" {
+		shell.cfg.LocalAddr = "127.0.0.1"
+	}
+	if shell.cfg.LocalPort == 0 {
+		shell.cfg.LocalPort = global.GeneratePort()
+		logging.Info("generate port for %s: %d", shell.Name, shell.cfg.LocalPort)
+	}
+	go shell.watchIdle()
+	svr := utils.HTTPServer(net.JoinHostPort(shell.cfg.LocalAddr, strconv.Itoa(int(shell.cfg.LocalPort))), shell.handler(c))
+	runtime.Assert(svr.ListenAndServe())
+}
+
+func (shell *Shell) handler(c *conn.Conn) http.Handler {
+	if shell.cfg.LocalAddr == "" {
+		shell.cfg.LocalAddr = "127.0.0.1"
+	}
 	pf := func(cb func(*conn.Conn, http.ResponseWriter, *http.Request)) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			cb(c, w, r)
@@ -113,19 +180,49 @@ func (shell *Shell) Handle(c *conn.Conn) {
 	mux.HandleFunc("/ws/", pf(shell.WS))
 	mux.HandleFunc("/resize", pf(shell.Resize))
 	mux.HandleFunc("/", shell.Render)
-	if shell.cfg.LocalPort == 0 {
-		shell.cfg.LocalPort = global.GeneratePort()
-		logging.Info("generate port for %s: %d", shell.Name, shell.cfg.LocalPort)
+	guard := utils.NewWebGuard(shell.cfg.Token, shell.cfg.LocalAddr, shell.cfg.LocalPort, shell.cfg.AllowedHosts)
+	return guard(mux)
+}
+
+func (shell *Shell) watchIdle() {
+	interval := shell.idleTimeout / 2
+	if interval <= 0 {
+		interval = time.Minute
 	}
-	svr := &http.Server{
-		Addr:    fmt.Sprintf("%s:%d", shell.cfg.LocalAddr, shell.cfg.LocalPort),
-		Handler: mux,
+	ticker := time.NewTicker(interval)
+	for now := range ticker.C {
+		shell.closeIdle(now)
 	}
-	runtime.Assert(svr.ListenAndServe())
+}
+
+func (shell *Shell) closeIdle(now time.Time) {
+	if shell.idleTimeout <= 0 {
+		return
+	}
+	cutoff := now.Add(-shell.idleTimeout).UnixNano()
+	shell.RLock()
+	var links []*Link
+	for _, link := range shell.links {
+		if atomic.LoadInt64(&link.lastActivity) < cutoff {
+			links = append(links, link)
+		}
+	}
+	shell.RUnlock()
+	for _, link := range links {
+		link.Close(true)
+	}
 }
 
 func (shell *Shell) remove(id string) {
 	shell.Lock()
+	if _, exists := shell.links[id]; !exists {
+		shell.Unlock()
+		return
+	}
 	delete(shell.links, id)
+	manager := shell.manager
 	shell.Unlock()
+	if manager != nil {
+		manager.LinkClosed(shell)
+	}
 }
