@@ -93,6 +93,8 @@ jobs:
         working-directory: desktop
         run: npm run prepare:sidecar
       - name: Go tests
+        env:
+          CGO_ENABLED: ${{ matrix.platform == 'windows-arm64' && '0' || '1' }}
         run: go test ./... -count=1 -timeout 120s
       - name: Go vulnerability scan
         if: matrix.platform == 'linux-x64'
