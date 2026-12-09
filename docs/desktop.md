@@ -71,11 +71,11 @@ Update the version consistently, commit, and push a matching version tag:
 
 ```sh
 git tag v1.0.20261208
-git push origin master
+git push origin main
 git push origin v1.0.20261208
 ```
 
-`Desktop packages` 在 push/PR 中验证六个平台（Windows x64/ARM64、macOS x64/ARM64、Linux x64/ARM64），只有版本标签触发 Release。六个平台全部成功后统一上传安装包及 `SHA256SUMS.txt`；只有最高版本才设置 Release 的 `latest` 标记。
+`Desktop packages` 在 push/PR 中验证六个平台（Windows x64/ARM64、macOS x64/ARM64、Linux x64/ARM64），只有版本标签触发 Release。六个平台全部成功后统一上传桌面安装包、六平台 `chickreomte-svr` 服务端二进制及校验和；只有最高版本才设置 Release 的 `latest` 标记。
 The workflow builds all six targets on push/PR; only a version tag publishes a release, after all builds succeed. Only the highest version is marked as the `latest` release.
 Manual dispatch builds artifacts without publishing. Artifact retention is 14 days; release assets persist. 当前握手协议为 v2，升级桌面端时也必须同步升级中继和所有客户端，不能混用旧版二进制。The handshake protocol is v2; upgrade the relay and every client together with the desktop app.
 
