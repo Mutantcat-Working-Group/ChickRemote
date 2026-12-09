@@ -55,6 +55,10 @@
 - 本地交叉编译六个服务端并执行 `version` 或 `file` 校验。
 - CI 发布前强制检查六平台服务端产物存在且校验通过。
 
+## 仓库本地文件忽略
+
+- `.gitignore` 增加 `.DS_Store`、`docs/superpowers/` 以及常见 Playwright 输出目录（`playwright-report/`、`test-results/`、`blob-report/`、`.playwright/`），避免本地工具文件进入版本控制。
+
 ## 不在范围内
 
 - 服务端安装包（MSI/DEB/RPM）。
