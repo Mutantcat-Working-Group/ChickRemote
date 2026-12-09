@@ -76,7 +76,7 @@
 | Linux | x64 | `.AppImage` | 可执行权限、FUSE 2；远程桌面使用 X11 |
 | Linux | ARM64 | `.AppImage` | 纯 Go sidecar（无 cgo）；远程桌面使用 X11，建议先做硬件验证 |
 
-桌面安装包内置 Go 客户端，不需要另外安装 Go、Rust 或 Node.js。Release 中附带 `SHA256SUMS.txt`，可用来核对下载内容。
+桌面安装包内置 Go 客户端，不需要另外安装 Go、Rust 或 Node.js。Release 同时提供 `chickreomte-svr_<版本>_<平台>` 中间服务器二进制，覆盖 Windows、macOS、Linux 的 x64 与 ARM64，并附带 SHA-256 校验文件。服务器可单独部署，不需要安装 Go。Release 中附带 `SHA256SUMS.txt`，可用来核对下载内容。
 
 注意事项：
 

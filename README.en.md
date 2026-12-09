@@ -76,7 +76,7 @@ Download the package for your platform from **[Releases](https://github.com/Muta
 | Linux | x64 | `.AppImage` | Executable permission, FUSE 2; X11 for remote capture |
 | Linux | ARM64 | `.AppImage` | Pure-Go sidecar without cgo; X11 for remote capture, hardware validation recommended |
 
-Desktop installers bundle the Go client, so Go, Rust or Node.js are not required. Each Release includes `SHA256SUMS.txt` for verifying downloaded files.
+Desktop installers bundle the Go client, so Go, Rust or Node.js are not required. Each Release also includes `chickreomte-svr_<version>_<platform>` relay server binaries for Windows, macOS, and Linux on x64 and ARM64, with SHA-256 checksums. The server can be deployed separately without installing Go. `SHA256SUMS.txt` verifies all downloaded files.
 
 Notes:
 
