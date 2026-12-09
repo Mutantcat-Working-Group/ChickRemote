@@ -15,3 +15,10 @@
 /desktop/src-tauri/gen/
 /desktop/src-tauri/icons/android/
 /desktop/src-tauri/icons/ios/
+
+.DS_Store
+docs/superpowers/
+playwright-report/
+test-results/
+blob-report/
+.playwright/
