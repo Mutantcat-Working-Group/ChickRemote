@@ -322,7 +322,7 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           md5sum ./ChickReomte_*.exe ./ChickReomte_*.dmg ./ChickReomte_*.AppImage ./ChickReomte_*.tar.gz > MD5SUMS.txt
           sha1sum ./ChickReomte_*.exe ./ChickReomte_*.dmg ./ChickReomte_*.AppImage ./ChickReomte_*.tar.gz > SHA1SUMS.txt
-          for file in chickreomte-svr-*; do
+          for file in chickreomte-svr_*; do
             case "$file" in *.sha256) continue ;; esac
             md5sum "$file" >> MD5SUMS.txt
             sha1sum "$file" >> SHA1SUMS.txt
