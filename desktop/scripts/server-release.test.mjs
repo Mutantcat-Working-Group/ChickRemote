@@ -18,7 +18,7 @@ test('release workflow requires every server binary and checksum', () => {
 });
 
 test('release workflow uploads server artifacts and unified checksum manifests', () => {
-  assert.match(workflow, /release\/chickreomte-svr-\*/);
+  assert.match(workflow, /release\/chickreomte-svr_\*/);
   assert.match(workflow, /release\/SHA256SUMS\.txt/);
   assert.match(workflow, /release\/MD5SUMS\.txt/);
   assert.match(workflow, /release\/SHA1SUMS\.txt/);

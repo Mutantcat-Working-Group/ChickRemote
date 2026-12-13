@@ -353,5 +353,5 @@ jobs:
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --verify-tag --draft --title "ChickReomte $TAG" --notes-file docs/release-notes.md
           fi
-          gh release upload "$TAG" release/ChickReomte_* release/chickreomte-svr-* release/SHA256SUMS.txt release/MD5SUMS.txt release/SHA1SUMS.txt --clobber
+          gh release upload "$TAG" release/ChickReomte_* release/chickreomte-svr_* release/SHA256SUMS.txt release/MD5SUMS.txt release/SHA1SUMS.txt --clobber
           gh release edit "$TAG" --draft=false --latest="$LATEST"
