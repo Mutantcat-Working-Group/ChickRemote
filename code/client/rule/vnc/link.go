@@ -248,12 +248,14 @@ func (link *Link) Close(send bool) {
 			link.ps.Close()
 		}
 		link.lifecycleMu.Unlock()
-		if send && link.remote != nil {
-			link.remote.SendDisconnect(link.target, link.id)
-		}
-		// Close the old channel before making the ID reusable.
+		// Stop queueing remote frames before notifying the peer. Otherwise a
+		// slow or closed webview can fill the link channel and stall the
+		// shared relay connection while the disconnect is being sent.
 		if link.remote != nil {
 			link.remote.ChanClose(link.id)
+		}
+		if send && link.remote != nil {
+			link.remote.SendDisconnect(link.target, link.id)
 		}
 		if link.parent != nil {
 			link.parent.remove(link.id)

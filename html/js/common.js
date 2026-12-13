@@ -18,6 +18,31 @@ function escape(htmlStr) {
           .replace(/"/g, "&quot;")
           .replace(/'/g, "&#39;");
 }
+// Embedded desktop sessions are cross-site iframes, so SameSite=Strict
+// cookies are not reliable. Carry the one-time dashboard token through
+// same-origin navigations and form submissions as well.
+if (new URL(location.href).searchParams.get('token')) {
+    document.addEventListener('click', function(event) {
+        var anchor = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+        if (!anchor || anchor.target === '_blank') {
+            return;
+        }
+        var target = new URL(anchor.href, location.href);
+        if (target.origin === location.origin && !target.searchParams.has('token')) {
+            anchor.href = withToken(target.toString());
+        }
+    }, true);
+    document.addEventListener('submit', function(event) {
+        var form = event.target;
+        if (!form || form.method.toLowerCase() === 'dialog') {
+            return;
+        }
+        var target = new URL(form.action || location.href, location.href);
+        if (target.origin === location.origin && !target.searchParams.has('token')) {
+            form.action = withToken(target.toString());
+        }
+    }, true);
+}
 var humanize = {
     bytes: function(n) {
         return humanize.humanate_bytes(n, 1024, ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'])

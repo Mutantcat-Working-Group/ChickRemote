@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ChickReomte",
-  "version": "1.0.20261213",
+  "version": "1.1.20261213",
   "identifier": "org.mutantcat.chickreomte",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [{"label": "main", "title": "小鸡远程 · ChickReomte", "width": 1040, "height": 760, "minWidth": 640, "minHeight": 580}],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; script-src 'self'",
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost; script-src 'self'; frame-src http://127.0.0.1:* http://localhost:*;",
       "capabilities": [{"identifier": "main", "windows": ["main"], "permissions": ["core:default"]}]
     }
   },

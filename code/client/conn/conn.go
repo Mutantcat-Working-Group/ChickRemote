@@ -230,15 +230,37 @@ func (conn *Conn) handleLinkedMessage(msg *network.Msg) bool {
 		}
 		ch = conn.unknownRead
 	}
+	if conn.isDrop(linkID) {
+		return true
+	}
 	select {
 	case ch <- msg:
-	case <-time.After(conn.cfg.WriteTimeout):
-		logging.Error("drop message: %s", msg.GetXType().String())
-		conn.addDrop(linkID)
-	case <-conn.ctx.Done():
-		return false
+		return true
+	default:
 	}
-	return true
+	timer := time.NewTimer(conn.cfg.WriteTimeout)
+	defer timer.Stop()
+	// ChanClose marks the link as dropped before waiting for this read lock.
+	// Poll the marker so a closed webview cannot stall the shared relay
+	// connection for the full write timeout while its channel is full.
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case ch <- msg:
+			return true
+		case <-timer.C:
+			logging.Error("drop message: %s", msg.GetXType().String())
+			conn.addDrop(linkID)
+			return true
+		case <-ticker.C:
+			if conn.isDrop(linkID) {
+				return true
+			}
+		case <-conn.ctx.Done():
+			return false
+		}
+	}
 }
 
 // handleUnlinkedMessage unlinked message handler, return false means break read loop
@@ -411,8 +433,10 @@ func (conn *Conn) Wait() {
 
 // ChanClose close read chan
 func (conn *Conn) ChanClose(id string) {
-	conn.Lock()
+	// Mark first: dispatch may be blocked delivering to a full link channel
+	// while holding the read lock.
 	conn.addDrop(id)
+	conn.Lock()
 	ch := conn.read[id]
 	if ch != nil {
 		close(ch)

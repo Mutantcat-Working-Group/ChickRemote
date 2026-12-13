@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,18 @@ const (
 	writeTimeout      = 30 * time.Second
 	idleTimeout       = 60 * time.Second
 )
+
+// isPublicWebAsset identifies static files that are safe to serve without the
+// session token. Embedded desktop sessions are cross-site iframes, so their
+// script and stylesheet subrequests cannot rely on SameSite=Strict cookies.
+func isPublicWebAsset(requestPath string) bool {
+	switch strings.ToLower(path.Ext(requestPath)) {
+	case ".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf":
+		return true
+	default:
+		return false
+	}
+}
 
 // HTTPServer creates an HTTP server with bounded header, body, response and
 // keep-alive lifetimes. WebSocket connections are unaffected after hijacking.
@@ -85,7 +98,7 @@ func NewWebGuard(token, listenAddr string, port uint16, extraHosts []string) fun
 	requireToken := token != "" || !loopback
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* http://tauri.localhost https://tauri.localhost tauri://localhost")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 			if requireToken && token == "" {
 				http.Error(w, "web token required for non-loopback listener", http.StatusForbidden)
@@ -102,7 +115,7 @@ func NewWebGuard(token, listenAddr string, port uint16, extraHosts []string) fun
 
 			queryToken, fromQuery, validTokenShape := tokenFromQuery(r)
 			provided, from := requestToken(r, queryToken, fromQuery, validTokenShape)
-			if token != "" && (from == "" || !constantTimeEqual(provided, token)) {
+			if token != "" && !isPublicWebAsset(r.URL.Path) && (from == "" || !constantTimeEqual(provided, token)) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}

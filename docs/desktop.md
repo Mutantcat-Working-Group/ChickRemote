@@ -2,7 +2,7 @@
 
 ## 安装 / Installation
 
-版本 / Version: `1.0.20261213`。标识符 / Identifier: `org.mutantcat.chickreomte`。
+版本 / Version: `1.1.20261213`。标识符 / Identifier: `org.mutantcat.chickreomte`。
 
 | 平台 / Platform | 文件 / File | 要求 / Requirements |
 | --- | --- | --- |
@@ -29,18 +29,18 @@ Windows is not Authenticode-signed and may show SmartScreen. Production distribu
 
 先按[部署指南](startup.md)准备中继。各设备使用不同 ID、同一中继和强随机密钥。
 TLS 默认开启并验证证书。目标 ID 留空表示不生成控制规则；填写目标 ID 会创建 VNC 规则。
-保存并启动后，点击会话面板进入浏览器。桌面端会生成随机 `dashboard.token`，入口 URL 使用 `?token=...`，后续规则请求由同源 cookie 携带认证。关闭窗口退出应用会停止其客户端；Unix 父进程被强杀时，独立看门狗也会清理 sidecar。请在退出前关闭远程 Shell 中自行启动的后台任务。
+保存并启动后，点击“远程桌面”即可在桌面 App 内打开会话面板；需要时也可点击“在浏览器打开”。桌面端会生成随机 `dashboard.token`，入口 URL 使用 `?token=...`，内嵌页面通过 token 查询参数和同源 cookie 携带认证。关闭窗口退出应用会停止其客户端；Unix 父进程被强杀时，独立看门狗也会清理 sidecar。请在退出前关闭远程 Shell 中自行启动的后台任务。
 
 Deploy a relay using the [startup guide](startup.md). Use unique device IDs, the same relay, and a strong per-device secret.
 TLS is enabled with certificate verification. An empty target creates no control rule; a target creates a VNC rule.
-Save, start, and open the browser dashboard. The desktop generates a random `dashboard.token`, opens `?token=...`, and reuses it through a same-origin cookie. Exiting the desktop app stops its client; on Unix, a detached watchdog also cleans up the sidecar if the parent is killed. Stop any detached background tasks you started in remote shells before exiting.
+Save, start, and click “远程桌面” to open the session panel inside the desktop app; “在浏览器打开” remains available. The desktop generates a random `dashboard.token`, opens `?token=...`, and embedded pages authenticate with the token query parameter and a same-origin cookie. Exiting the desktop app stops its client; on Unix, a detached watchdog also cleans up the sidecar if the parent is killed. Stop any detached background tasks you started in remote shells before exiting.
 
 配置 / Settings: Tauri `app_data_dir()/settings.json`。共享密钥和 dashboard token 以本机配置文件形式保存，不是系统钥匙串；Unix 目录权限 0700、文件 0600，已有文件也会在写入前重新收紧为 0600。
 日志 / Logs: `engine.log` and `logs/` under the same directory.
 请勿分享包含密钥的配置文件或带 token 的 URL。Do not share settings containing credentials or URLs containing tokens.
 
-桌面端 HTTP 入口固定监听回环地址。远程会话在系统浏览器中打开，不能调用 Tauri 原生接口。
-Local HTTP listeners bind to loopback. Remote session content opens in the system browser, without native Tauri IPC privileges.
+桌面端 HTTP 入口固定监听回环地址。远程会话默认嵌入 App 的 WebView，不授予 Tauri 原生接口；浏览器入口使用系统默认浏览器。
+Local HTTP listeners bind to loopback. Remote sessions are embedded in the app WebView by default without Tauri native IPC privileges; the browser entry uses the system default browser.
 中继共享密钥等同主机访问授权。The relay shared secret authorizes host access; share only with trusted peers.
 
 ## 开发 / Development
@@ -70,17 +70,17 @@ Linux packaging requires `/usr/bin/xclip`; the AppImage bundles it for clipboard
 Update the version consistently, commit, and push a matching version tag:
 
 ```sh
-git tag v1.0.20261213
+git tag v1.1.20261213
 git push origin main
-git push origin v1.0.20261213
+git push origin v1.1.20261213
 ```
 
 `Desktop packages` 在 push/PR 中验证六个平台（Windows x64/ARM64、macOS x64/ARM64、Linux x64/ARM64），只有版本标签触发 Release。六个平台全部成功后统一上传桌面安装包、六平台 `chickreomte-svr` 服务端二进制及校验和；只有最高版本才设置 Release 的 `latest` 标记。
 The workflow builds all six targets on push/PR; only a version tag publishes a release, after all builds succeed. Only the highest version is marked as the `latest` release.
 Manual dispatch builds artifacts without publishing. Artifact retention is 14 days; release assets persist. 当前握手协议为 v2，升级桌面端时也必须同步升级中继和所有客户端，不能混用旧版二进制。The handshake protocol is v2; upgrade the relay and every client together with the desktop app.
 
-当前公开版本是 `1.0.20261213`。Windows 的 PE/NSIS 16 位数字字段使用 `1.0.2026.1213`，Tauri 内部以 `1.0.2026+1213` 表达。
-The public version and filenames remain unchanged; Windows uses this numeric mapping to avoid overflowing its 16-bit version fields.
+当前公开版本是 `1.1.20261213`。Windows 的 PE/NSIS 16 位数字字段使用 `1.1.2026.1213`，Tauri 内部以 `1.1.2026+1213` 表达。
+The public version is `1.1.20261213`; Windows uses this numeric mapping to avoid overflowing its 16-bit version fields.
 
 ## 容器构建可复现性 / Container Reproducibility
 

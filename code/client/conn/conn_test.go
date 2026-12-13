@@ -53,3 +53,33 @@ func TestConcurrentDispatchClose(t *testing.T) {
 		wg.Wait()
 	}
 }
+
+func TestCloseUnblocksFullLinkChannel(t *testing.T) {
+	c := testConn()
+	c.cfg.WriteTimeout = time.Second
+	c.AddLink("link")
+	ch := c.read["link"]
+	for i := 0; i < cap(ch); i++ {
+		ch <- &network.Msg{}
+	}
+
+	dispatched := make(chan struct{})
+	go func() {
+		c.handleLinkedMessage(&network.Msg{XType: network.Msg_vnc_image, LinkId: "link"})
+		close(dispatched)
+	}()
+	time.Sleep(20 * time.Millisecond)
+	closed := make(chan struct{})
+	go func() {
+		c.ChanClose("link")
+		close(closed)
+	}()
+
+	for name, done := range map[string]<-chan struct{}{"dispatch": dispatched, "close": closed} {
+		select {
+		case <-done:
+		case <-time.After(500 * time.Millisecond):
+			t.Fatalf("%s did not unblock after link close", name)
+		}
+	}
+}

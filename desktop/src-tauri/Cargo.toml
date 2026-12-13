@@ -1,6 +1,6 @@
 [package]
 name = "chickreomte"
-version = "1.0.20261213"
+version = "1.1.20261213"
 description = "ChickReomte desktop client"
 authors = ["ChickReomte contributors"]
 license = "MIT"

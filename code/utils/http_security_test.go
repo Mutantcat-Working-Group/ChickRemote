@@ -58,11 +58,21 @@ func TestWebGuardAcceptsTokenSources(t *testing.T) {
 func TestWebGuardSetsAntiFramingHeaders(t *testing.T) {
 	guard := NewWebGuard("", "127.0.0.1", 8080, nil)
 	w := guardedRequest(t, guard, http.MethodGet, "http://127.0.0.1:8080/", "127.0.0.1:8080", nil)
-	if got := w.Header().Get("Content-Security-Policy"); got != "frame-ancestors 'self'" {
+	if got := w.Header().Get("Content-Security-Policy"); got != "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* http://tauri.localhost https://tauri.localhost tauri://localhost" {
 		t.Fatalf("CSP = %q", got)
 	}
 	if got := w.Header().Get("X-Content-Type-Options"); got != "nosniff" {
 		t.Fatalf("X-Content-Type-Options = %q", got)
+	}
+}
+
+func TestWebGuardAllowsEmbeddedStaticAssetsWithoutToken(t *testing.T) {
+	guard := NewWebGuard("secret", "127.0.0.1", 8080, nil)
+	for _, path := range []string{"/js/common.js", "/index.css", "/icon.png", "/xterm.js/xterm.js"} {
+		w := guardedRequest(t, guard, http.MethodGet, "http://127.0.0.1:8080"+path, "127.0.0.1:8080", nil)
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("path %s: status = %d, body=%s", path, w.Code, w.Body.String())
+		}
 	}
 }
 

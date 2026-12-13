@@ -40,7 +40,7 @@ var clipboard_dialog = {
             }
             form.append('file', file);
         }
-        fetch('/clipboard', {method: 'POST', body: form}).then(function(response) {
+        fetch(withToken('/clipboard'), {method: 'POST', body: form}).then(function(response) {
             if (!response.ok) {
                 return response.text().then(function(message) { throw new Error(message); });
             }
@@ -51,7 +51,7 @@ var clipboard_dialog = {
         });
     },
     get: function() {
-        fetch('/clipboard?format=json', {cache: 'no-store'}).then(function(response) {
+        fetch(withToken('/clipboard?format=json'), {cache: 'no-store'}).then(function(response) {
             if (!response.ok) {
                 throw new Error('HTTP ' + response.status);
             }

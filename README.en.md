@@ -11,7 +11,7 @@
 ### 1. Overview
 
 - ChickReomte (小鸡远程) is a **self-hosted remote host management tool**. A Go relay server and clients provide browser access to remote terminals, desktops, and code-server development environments.
-- Version **1.0.20261213** includes a Tauri 2 desktop client, command-line client and web dashboard. Desktop installers bundle the Go client; users do not need Go, Rust or Node.js.
+- Version **1.1.20261213** includes a Tauri 2 desktop client, command-line client and web dashboard. Desktop installers bundle the Go client; users do not need Go, Rust or Node.js.
 - The same client program can act as either a controlling or a controlled device, differentiated by configuration alone; deployment is flexible and data never passes through a third-party service.
 - **Publisher** Mutantcat Working Group (mutantcat.org) · GitHub: https://github.com/Mutantcat-Working-Group
 

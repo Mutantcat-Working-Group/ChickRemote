@@ -9,7 +9,7 @@ var page = {
         page.render_rules();
     },
     render_cards: function() {
-        $.get('/api/info', function(ret) {
+        $.get(withToken('/api/info'), function(ret) {
             $('#cards').empty();
             page.add_card('规则总数', ret.rules);
             page.add_card('虚拟连接数', ret.virtual_links);
@@ -17,7 +17,7 @@ var page = {
         });
     },
     render_rules: function() {
-        $.get('/api/rules', function(ret) {
+        $.get(withToken('/api/rules'), function(ret) {
             $('#rules tbody').empty();
             var type = $('#rule-type').val();
             $.each(ret, function(_, rule) {
@@ -40,9 +40,7 @@ var page = {
                 case 'vnc':
                 case 'code-server':
                     op.append($('<a>').attr({
-                        href: withToken('/terminal.html?name=' + encodeURIComponent(rule.name)),
-                        target: '_blank',
-                        rel: 'noopener'
+                        href: withToken('/terminal.html?name=' + encodeURIComponent(rule.name))
                     }).text('连接'));
                     break;
                 }

@@ -10,17 +10,17 @@ var page = {
         setInterval(page.update_info, page.secs*1000);
     },
     connect: function() {
-        $.post('/new', function(ret) {
+        $.post(withToken('/new'), function(ret) {
             page.name = ret.name;
             page.id = ret.id;
-            $('#code').attr('src', `/forward/${encodeURIComponent(page.name)}/?chickreomte_connection_id=${encodeURIComponent(page.id)}`);
+            $('#code').attr('src', withToken(`/forward/${encodeURIComponent(page.name)}/?chickreomte_connection_id=${encodeURIComponent(page.id)}`));
         });
     },
     update_info: function() {
         if (!page.id) {
             return;
         }
-        $.get('/info?id='+page.id, function(ret) {
+        $.get(withToken('/info?id='+page.id), function(ret) {
             var send_bytes = ret.send_bytes - page.send;
             var recv_bytes = ret.recv_bytes - page.recv;
             if (send_bytes < 0) {

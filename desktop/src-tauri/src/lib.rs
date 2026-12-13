@@ -200,8 +200,7 @@ fn dashboard_url(port: u16, token: &str) -> String {
     format!("http://127.0.0.1:{port}/?token={token}")
 }
 
-#[tauri::command]
-fn open_dashboard(state: State<Shared>) -> Result<(), String> {
+fn dashboard_runtime(state: &State<Shared>) -> Result<(u16, String), String> {
     let mut runtime = state.lock().map_err(|e| e.to_string())?;
     if !runtime.engine.running()? {
         return Err("Client is not running".into());
@@ -209,9 +208,21 @@ fn open_dashboard(state: State<Shared>) -> Result<(), String> {
     let port = runtime.port.ok_or("Dashboard is unavailable")?;
     let token = runtime
         .dashboard_token
-        .as_deref()
+        .clone()
         .ok_or("Dashboard is unavailable")?;
-    open::that(dashboard_url(port, token)).map_err(|e| e.to_string())
+    Ok((port, token))
+}
+
+#[tauri::command]
+fn open_dashboard(state: State<Shared>) -> Result<String, String> {
+    let (port, token) = dashboard_runtime(&state)?;
+    Ok(dashboard_url(port, &token))
+}
+
+#[tauri::command]
+fn open_dashboard_browser(state: State<Shared>) -> Result<(), String> {
+    let (port, token) = dashboard_runtime(&state)?;
+    open::that(dashboard_url(port, &token)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -252,6 +263,21 @@ mod tests {
 }
 
 pub fn run() {
+    #[cfg(windows)]
+    {
+        // The embedded dashboard is served on loopback. WebView2 otherwise
+        // inherits the system proxy and can send localhost traffic through it.
+        const BYPASS: &str = "--no-proxy-server --proxy-bypass-list=127.0.0.1;localhost";
+        let extra = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+        let arguments = if extra.contains("--proxy-bypass-list") {
+            extra
+        } else if extra.trim().is_empty() {
+            BYPASS.to_string()
+        } else {
+            format!("{BYPASS} {extra}")
+        };
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", arguments);
+    }
     tauri::Builder::default()
         .manage(Shared::default())
         .invoke_handler(tauri::generate_handler![
@@ -260,7 +286,8 @@ pub fn run() {
             start_client,
             stop_client,
             client_status,
-            open_dashboard
+            open_dashboard,
+            open_dashboard_browser
         ])
         .build(tauri::generate_context!())
         .expect("Failed to initialize ChickReomte")

@@ -7,10 +7,26 @@ for (const name of ['shell', 'vnc', 'code']) {
   test(`${name} creates sessions with POST`, () => {
     const path = fileURLToPath(new URL(`../${name}/index.js`, import.meta.url));
     const source = readFileSync(path, 'utf8');
-    assert.match(source, /\$\.post\('\/new(?:\?|')/, `${name} must POST to /new`);
-    assert.doesNotMatch(source, /\$\.get\('\/new/, `${name} must not GET /new`);
+    assert.match(source, /\$\.post\(withToken\('\/new(?:\?|')/, `${name} must POST to /new with the dashboard token`);
+    assert.doesNotMatch(source, /\$\.get\(withToken\('\/new/, `${name} must not GET /new`);
   });
 }
+
+for (const name of ['shell', 'vnc']) {
+  test(`${name} authenticates its websocket with the dashboard token`, () => {
+    const path = fileURLToPath(new URL(`../${name}/index.js`, import.meta.url));
+    const source = readFileSync(path, 'utf8');
+    assert.match(source, /new WebSocket\(withToken\(/, `${name} websocket must carry the dashboard token`);
+  });
+}
+
+test('dashboard API calls carry the token in embedded sessions', () => {
+  for (const name of ['index', 'terminal']) {
+    const path = fileURLToPath(new URL(`../dashboard/js/${name}.js`, import.meta.url));
+    const source = readFileSync(path, 'utf8');
+    assert.match(source, /\$\.get\(withToken\('\/api\//, `${name} API calls must carry the dashboard token`);
+  }
+});
 
 test('code workspace iframe is bound to the returned session id', () => {
   const path = fileURLToPath(new URL('../code/index.js', import.meta.url));

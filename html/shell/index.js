@@ -8,9 +8,9 @@ var page = {
         page.terminal.open(element);
         page.bindClipboard(element);
         page.terminal.writeln('正在连接...');
-        $.post('/new', function(ret) {
+        $.post(withToken('/new'), function(ret) {
             page.id = ret;
-            page.websocket = new WebSocket('ws://'+location.host+'/ws/'+ret);
+            page.websocket = new WebSocket(withToken('ws://'+location.host+'/ws/'+ret));
             page.websocket.onclose = page.onclose;
             page.terminal.reset();
             page.terminal.loadAddon(new AttachAddon.AttachAddon(page.websocket));

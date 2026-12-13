@@ -2,6 +2,14 @@
 
 [中文 README](README.md) | [English README](README.en.md) | [当前部署指南](docs/startup.md)
 
+## 1.1.20261213
+
+- 桌面 App 新增内嵌远程会话面板，可直接在应用内打开 Dashboard、VNC 桌面、Shell 与 code-server，并保留系统浏览器入口。
+- 修复跨站 iframe 下静态资源认证、API/WebSocket token 传递和 CSP 限制，避免内嵌页面无样式或 401。
+- 修复 Windows 构建将资源符号链接当成文本占位文件的问题，确保 Dashboard/VNC/code-server 依赖资源正确嵌入。
+- 修复关闭 VNC 会话时链路通道阻塞导致共享中继连接断开的问题，返回配置后 Dashboard 与客户端保持运行。
+- 桌面应用图标增加轻微圆角，并同步 Windows、macOS、Linux 图标资源。
+
 ## 1.0.20261213
 
 - 修复网络部分帧超时导致协议流错位、Shell 多字节输出跨块 panic/丢数据、会话关闭竞态与空闲误判。

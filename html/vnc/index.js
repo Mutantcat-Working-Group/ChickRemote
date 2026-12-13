@@ -28,9 +28,9 @@ var page = {
     connect: function() {
         var quality = $('#quality').val();
         var show_cursor = $('#show-cursor').prop('checked');
-        $.post('/new?quality='+quality+'&show_cursor='+show_cursor, function(ret) {
+        $.post(withToken('/new?quality='+quality+'&show_cursor='+show_cursor), function(ret) {
             page.id = ret;
-            page.ws = new WebSocket('ws://'+location.host+'/ws/'+ret);
+            page.ws = new WebSocket(withToken('ws://'+location.host+'/ws/'+ret));
             page.ws.onmessage = function(e) {
                 if (typeof e.data === 'string') {
                     page.handleMessage(e.data);
@@ -75,7 +75,7 @@ var page = {
     ctrl: function() {
         var quality = $('#quality').val();
         var show_cursor = $('#show-cursor').prop('checked');
-        $.post('/ctrl', {
+        $.post(withToken('/ctrl'), {
             quality: quality,
             show_cursor: show_cursor
         });
@@ -318,7 +318,7 @@ var page = {
         if (page.clipboardETag) {
             headers['If-None-Match'] = page.clipboardETag;
         }
-        fetch('/clipboard?text_only=1', {cache: 'no-store', headers: headers}).then(function(response) {
+        fetch(withToken('/clipboard?text_only=1'), {cache: 'no-store', headers: headers}).then(function(response) {
             page.clipboardETag = response.headers.get('ETag') || '';
             if (response.status === 304) {
                 return null;

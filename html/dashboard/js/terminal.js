@@ -16,7 +16,7 @@ var page = {
     },
     load: function(cb) {
         if (!cb) cb = function(){};
-        $.get('/api/rules', function(ret) {
+        $.get(withToken('/api/rules'), function(ret) {
             $('#terms').empty();
             $.each(ret, function(_, rule) {
                 if (rule.type != 'shell' &&
