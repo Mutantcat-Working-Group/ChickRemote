@@ -17,7 +17,10 @@ var page = {
         $('#show-cursor').change(page.ctrl);
         $('#cad').click(page.cad);
         $('#clipboard').click(clipboard_dialog.modal);
+        $('#auto-clipboard').change(page.toggleAutoClipboard);
+        $('#vnc').bind('paste', page.paste);
         $('#fullscreen').click(page.fullscreen);
+        page.initClipboard();
         // connect
         page.connect();
         setInterval(page.update_info, page.secs*1000);
@@ -28,7 +31,13 @@ var page = {
         $.post('/new?quality='+quality+'&show_cursor='+show_cursor, function(ret) {
             page.id = ret;
             page.ws = new WebSocket('ws://'+location.host+'/ws/'+ret);
-            page.ws.onmessage = page.render;
+            page.ws.onmessage = function(e) {
+                if (typeof e.data === 'string') {
+                    page.handleMessage(e.data);
+                } else {
+                    page.render(e);
+                }
+            };
             page.ws.onclose = page.closed;
         });
     },
@@ -224,6 +233,122 @@ var page = {
             }
         }));
         console.log(e);
+    },
+    initClipboard: function() {
+        page.clipboardETag = '';
+        page.clipboardText = null;
+        page.clipboardSuppressUntil = 0;
+        page.pendingPastes = {};
+        page.clipboardRequestSeq = 0;
+        setInterval(page.pollClipboard, 2000);
+    },
+    toggleAutoClipboard: function() {
+        if ($('#auto-clipboard').prop('checked')) {
+            page.clipboardETag = '';
+            page.pollClipboard();
+        }
+    },
+    clipboardStatus: function(text) {
+        $('#clipboard-status').text(text || '');
+    },
+    paste: function(e) {
+        if (!$('#auto-clipboard').prop('checked') || !page.ws || page.ws.readyState !== WebSocket.OPEN) {
+            return;
+        }
+        var data = e.originalEvent && e.originalEvent.clipboardData;
+        var text = data && data.getData('text/plain');
+        if (!text) {
+            return;
+        }
+        e.preventDefault();
+        if (text.length > 1024 * 1024) {
+            page.clipboardStatus('剪贴板内容超过 1 MiB');
+            return;
+        }
+        var request = Date.now() + '-' + (++page.clipboardRequestSeq);
+        page.pendingPastes[request] = setTimeout(function() {
+            delete page.pendingPastes[request];
+            page.clipboardStatus('剪贴板设置超时，未执行粘贴');
+        }, 7000);
+        page.ws.send(JSON.stringify({
+            action: 'clipboard',
+            payload: {type: 'text', data: text, request: request}
+        }));
+        page.clipboardStatus('正在设置受控端剪贴板...');
+    },
+    handleMessage: function(raw) {
+        var message;
+        try {
+            message = JSON.parse(raw);
+        } catch (e) {
+            return;
+        }
+        if (message.action !== 'clipboard_result' || !page.pendingPastes[message.request]) {
+            return;
+        }
+        clearTimeout(page.pendingPastes[message.request]);
+        delete page.pendingPastes[message.request];
+        if (!message.ok) {
+            page.clipboardStatus('粘贴失败：' + (message.error || '未知错误'));
+            return;
+        }
+        var modifier = message.paste_key === 'command' ? 'command' : 'control';
+        page.sendKey(modifier, 'down');
+        page.sendKey('v', 'down');
+        page.sendKey('v', 'up');
+        page.sendKey(modifier, 'up');
+        page.clipboardSuppressUntil = Date.now() + 3000;
+        page.clipboardStatus('已粘贴到受控端');
+    },
+    sendKey: function(key, status) {
+        if (page.ws && page.ws.readyState === WebSocket.OPEN) {
+            page.ws.send(JSON.stringify({
+                action: 'keyboard',
+                payload: {key: key, status: status}
+            }));
+        }
+    },
+    pollClipboard: function() {
+        if (page.clipboardPolling || !$('#auto-clipboard').prop('checked') || !document.hasFocus() ||
+            !page.ws || page.ws.readyState !== WebSocket.OPEN) {
+            return;
+        }
+        page.clipboardPolling = true;
+        var headers = {};
+        if (page.clipboardETag) {
+            headers['If-None-Match'] = page.clipboardETag;
+        }
+        fetch('/clipboard?text_only=1', {cache: 'no-store', headers: headers}).then(function(response) {
+            page.clipboardETag = response.headers.get('ETag') || '';
+            if (response.status === 304) {
+                return null;
+            }
+            if (response.status === 204) {
+                page.clipboardText = null;
+                return null;
+            }
+            if (!response.ok) {
+                throw new Error('HTTP ' + response.status);
+            }
+            return response.text();
+        }).then(function(text) {
+            if (text === null || text === page.clipboardText) {
+                return;
+            }
+            page.clipboardText = text;
+            if (!text || Date.now() < page.clipboardSuppressUntil || !navigator.clipboard || !navigator.clipboard.writeText) {
+                return;
+            }
+            return navigator.clipboard.writeText(text).then(function() {
+                page.clipboardStatus('已同步受控端剪贴板');
+            }).catch(function() {
+                page.clipboardStatus('浏览器拒绝写入剪贴板，请使用手动剪贴板');
+            });
+        }).catch(function() {
+            // Polling is best-effort; a transient error must not disrupt VNC.
+        }).then(function() {
+            page.clipboardPolling = false;
+        });
     },
     update_info: function() {
         var str = 'fps: '+parseInt(page.fps/page.secs)+

@@ -36,6 +36,11 @@
             <i id="fullscreen" class="fas fa-expand"></i>
             <button id="cad" type="button" class="btn btn-primary">ctrl+alt+del</button>
             <button id="clipboard" type="button" class="btn btn-default">剪贴板</button>
+            <div class="form-check form-check-inline">
+                <input id="auto-clipboard" class="form-check-input" type="checkbox">
+                <label class="form-check-label" for="auto-clipboard">自动剪贴板</label>
+            </div>
+            <span id="clipboard-status"></span>
             <span id="info">fps: 0, bandwidth: 0 B/s</span>
             <span id="closed" style="display: none;">连接已断开</span>
         </div>
@@ -56,11 +61,19 @@
                         <div class="col-12">
                             <button id="set-clipboard" type="button" class="btn btn-primary">设置剪贴板</button>
                             <button id="get-clipboard" type="button" class="btn btn-default">读取剪贴板</button>
+                            <select id="clipboard-type" class="form-control">
+                                <option value="text">文本</option>
+                                <option value="image">PNG 图片</option>
+                                <option value="file">文件</option>
+                            </select>
+                            <input id="clipboard-file" type="file" accept="image/png,*/*">
                         </div>
                     </div>
                     <div id="row-data" class="row">
                         <div class="col-12">
                             <textarea class="form-control"></textarea>
+                            <img id="clipboard-preview" style="display:none;max-width:100%;margin-top:10px" alt="">
+                            <a id="clipboard-download" style="display:none;margin-top:10px" download>下载剪贴板文件</a>
                         </div>
                     </div>
                 </div>

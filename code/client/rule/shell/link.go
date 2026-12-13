@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/lwch/logging"
-	"golang.org/x/text/encoding/simplifiedchinese"
 	"google.golang.org/protobuf/proto"
 	"org.mutantcat.chickreomte/code/client/conn"
 	"org.mutantcat.chickreomte/code/network"
@@ -20,6 +19,9 @@ type Link struct {
 	// Keep atomic int64 first for alignment on 32-bit platforms.
 	lastActivity int64
 	closeOnce    sync.Once
+	lifecycleMu  sync.Mutex
+	closed       bool
+	decoder      outputDecoder
 	parent       *Shell
 	id           string // link id
 	target       string // target id
@@ -76,6 +78,8 @@ func (link *Link) recordReceived(n uint64) {
 // Close close link
 func (link *Link) Close(send bool) {
 	link.closeOnce.Do(func() {
+		link.lifecycleMu.Lock()
+		link.closed = true
 		link.onClose()
 		if link.pid > 0 {
 			p, err := os.FindProcess(link.pid)
@@ -83,14 +87,17 @@ func (link *Link) Close(send bool) {
 				p.Kill()
 			}
 		}
+		link.lifecycleMu.Unlock()
 		if send && link.remote != nil {
 			link.remote.SendDisconnect(link.target, link.id)
 		}
-		if link.parent != nil {
-			link.parent.remove(link.id)
-		}
+		// Close the old channel before making the ID reusable. Otherwise a new
+		// link with the same ID can be registered before the old Close runs.
 		if link.remote != nil {
 			link.remote.ChanClose(link.id)
+		}
+		if link.parent != nil {
+			link.parent.remove(link.id)
 		}
 	})
 }
@@ -133,36 +140,33 @@ func (link *Link) localRead() {
 	defer link.Close(true)
 	buf := make([]byte, 16*1024)
 	for {
-		n, err := link.stdout.Read(buf)
-		if err != nil {
-			logging.Error("read data on shell %s link %s failed, err=%v",
-				link.parent.Name, link.id, err)
+		n, readErr := link.stdout.Read(buf)
+		if n > 0 {
+			data := link.decoder.Decode(buf[:n])
+			logging.Debug("link %s on shell %s read from local %d bytes",
+				link.id, link.parent.Name, n)
+			link.touch()
+			send := link.remote.SendShellData(link.target, link.id, data)
+			link.recordSent(send)
+		}
+		if readErr != nil {
+			if readErr != io.EOF {
+				logging.Error("read data on shell %s link %s failed, err=%v",
+					link.parent.Name, link.id, readErr)
+			}
+			// A Reader may return the final bytes together with io.EOF.
+			if tail := link.decoder.Flush(); len(tail) > 0 {
+				send := link.remote.SendShellData(link.target, link.id, tail)
+				link.recordSent(send)
+			}
 			return
 		}
-		if n == 0 {
-			continue
-		}
-		var data []byte
-		switch {
-		case isUtf8(buf[:n]):
-			data = buf[:n]
-		case isGBK(buf[:n]):
-			data, err = simplifiedchinese.GBK.NewDecoder().Bytes(buf[:n])
-			if err != nil {
-				logging.Error("transform gbk to utf8 failed: %v", err)
-				continue
-			}
-		}
-		logging.Debug("link %s on shell %s read from local %d bytes",
-			link.id, link.parent.Name, n)
-		link.touch()
-		send := link.remote.SendShellData(link.target, link.id, data)
-		link.recordSent(send)
 	}
 }
 
 // SendData send data
 func (link *Link) SendData(data []byte) {
+	link.touch()
 	send := link.remote.SendShellData(link.target, link.id, data)
 	link.recordSent(send)
 }

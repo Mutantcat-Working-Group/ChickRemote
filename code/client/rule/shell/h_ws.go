@@ -94,6 +94,7 @@ func (shell *Shell) remoteForward(id string, local *websocket.Conn) {
 				logging.Error("write data for %s failed: %v", shell.Name, err)
 				return
 			}
+			link.touch()
 			logging.Debug("remote read %d bytes: name=%s, id=%s",
 				len(msg.GetSdata().GetData()), shell.Name, id)
 		}

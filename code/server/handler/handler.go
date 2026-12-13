@@ -314,6 +314,12 @@ func (h *Handler) msgHook(msg *network.Msg, from, to *client, size uint16) error
 	switch msg.GetXType() {
 	// create link
 	case network.Msg_connect_req:
+		switch msg.GetCreq().GetXType() {
+		case network.ConnectRequest_shell, network.ConnectRequest_vnc,
+			network.ConnectRequest_bench, network.ConnectRequest_code:
+		default:
+			return errInvalidLink
+		}
 		if err := h.addLink(msg.GetCreq().GetName(), msg.GetLinkId(), msg.GetCreq().GetXType(), from, to); err != nil {
 			return err
 		}

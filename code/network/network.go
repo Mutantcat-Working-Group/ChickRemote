@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"hash/crc32"
 	"io"
 	"math"
@@ -19,6 +20,11 @@ import (
 var errTooLong = errors.New("transport: too long")
 var errChecksum = errors.New("transport: invalid checksum")
 var errTimeout = errors.New("transport: timeout")
+
+// ErrIncompleteFrame means a read timed out after consuming part of a frame.
+// Unlike a timeout before the first byte, this permanently desynchronizes the
+// stream and must never be retried as if no bytes had been read.
+var ErrIncompleteFrame = errors.New("transport: incomplete frame")
 
 // Conn network connection
 type writeItem struct {
@@ -81,20 +87,37 @@ func (c *Conn) read(timeout time.Duration) ([]byte, error) {
 	c.lockRead.Lock()
 	defer c.lockRead.Unlock()
 	c.c.SetReadDeadline(time.Now().Add(timeout))
-	var hdr header
-	err := binary.Read(c.c, binary.BigEndian, &hdr)
+	var rawHeader [6]byte
+	n, err := io.ReadFull(c.c, rawHeader[:])
+	if n == len(rawHeader) {
+		err = nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, frameReadError(n, err)
+	}
+	hdr := header{
+		Size:     binary.BigEndian.Uint16(rawHeader[:2]),
+		Checksum: binary.BigEndian.Uint32(rawHeader[2:]),
 	}
 	buf := make([]byte, hdr.Size)
-	_, err = io.ReadFull(c.c, buf)
+	n, err = io.ReadFull(c.c, buf)
+	if n == len(buf) {
+		err = nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, frameReadError(n, err)
 	}
 	if crc32.ChecksumIEEE(buf) != hdr.Checksum {
 		return nil, errChecksum
 	}
 	return buf, nil
+}
+
+func frameReadError(n int, err error) error {
+	if n > 0 {
+		return fmt.Errorf("%w: %w", ErrIncompleteFrame, err)
+	}
+	return err
 }
 
 func (c *Conn) unserialize(data []byte) (*Msg, error) {

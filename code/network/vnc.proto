@@ -68,6 +68,15 @@ message vnc_clipboard {
     type _type = 2;
     oneof payload {
         string data = 10; // text data
-        // TODO
+        bytes binary_data = 11; // PNG image or file data
     }
+    string name = 12;
+    string mime = 13;
+    uint64 transfer_id = 14;
+    uint32 chunk_index = 15;
+    uint32 chunk_total = 16;
+    uint64 request_id = 18;
+    string error = 19;
+    bool ack = 20;
+    string paste_key = 21;
 }

@@ -2,12 +2,18 @@ package shell
 
 import (
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 )
 
 // Exec execute shell command
 func (link *Link) Exec() error {
+	link.lifecycleMu.Lock()
+	defer link.lifecycleMu.Unlock()
+	if link.closed {
+		return net.ErrClosed
+	}
 	var cmd *exec.Cmd
 	if len(link.parent.cfg.Exec) > 0 {
 		cmd = exec.Command(link.parent.cfg.Exec)
@@ -35,10 +41,15 @@ func (link *Link) Exec() error {
 	}
 	link.stdout, err = cmd.StdoutPipe()
 	if err != nil {
+		link.stdin.Close()
 		return err
 	}
+	// PowerShell and CMD write diagnostics to stderr. Merge it into the
+	// terminal stream instead of leaving an unread pipe that can fill up.
+	cmd.Stderr = cmd.Stdout
 	err = cmd.Start()
 	if err != nil {
+		link.onClose()
 		return err
 	}
 	go cmd.Wait() // defunct process

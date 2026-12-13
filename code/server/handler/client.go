@@ -1,7 +1,8 @@
 package handler
 
 import (
-	"strings"
+	"errors"
+	"net"
 	"sync"
 	"time"
 
@@ -47,7 +48,8 @@ func (c *client) run() {
 		}
 		msg, size, err := c.conn.ReadMessage(c.parent.parent.cfg.ReadTimeout)
 		if err != nil {
-			if strings.Contains(err.Error(), "i/o timeout") {
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() && !errors.Is(err, network.ErrIncompleteFrame) {
 				continue
 			}
 			logging.Error("read message from %s: %v", c.id, err)

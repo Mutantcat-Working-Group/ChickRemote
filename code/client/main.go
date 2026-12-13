@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	version      string = "1.0.20261208"
+	version      string = "1.0.20261213"
 	gitHash      string
 	gitReversion string
 	buildTime    string

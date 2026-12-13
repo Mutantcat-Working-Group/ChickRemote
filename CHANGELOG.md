@@ -2,6 +2,15 @@
 
 [中文 README](README.md) | [English README](README.en.md) | [当前部署指南](docs/startup.md)
 
+## 1.0.20261213
+
+- 修复网络部分帧超时导致协议流错位、Shell 多字节输出跨块 panic/丢数据、会话关闭竞态与空闲误判。
+- 修复 VNC 坏帧断言、JPEG 尺寸校验、WebSocket 写超时与 benchmark 链路资源泄漏。
+- VNC 剪贴板支持 UTF-8 文本、PNG 图片和单文件（16 MiB），增加分片重组、请求关联、超时与原生设置确认。
+- VNC 支持可选自动双向文本同步；粘贴确认后发送 Ctrl+V，macOS 使用 Command+V。Shell 支持浏览器选区复制与 Ctrl+V 粘贴。
+- Windows、macOS、Linux 原生剪贴板统一支持文本/PNG/单文件；修复 Linux xsel 阻塞、X11 INCR 与原生文件无界读取。
+- 新增剪贴板协议、会话、前端和原生平台回归测试。**VNC 新剪贴板协议要求控制端和受控端同步升级。**
+
 ## 1.0.20261208
 
 - 修复 Linux ARM keycode 空映射，使用无 cgo 的 X11 keysym 表并覆盖 ASCII 与常用特殊键。

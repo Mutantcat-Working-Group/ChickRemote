@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"errors"
 	"io"
 	"net"
 	"strings"
@@ -149,6 +150,33 @@ func TestOnMessageRejectsLinkViolations(t *testing.T) {
 	}
 }
 
+func TestConnectRequestRejectsUnsupportedType(t *testing.T) {
+	h := New(&global.Configure{ReadTimeout: time.Second, WriteTimeout: time.Second})
+	a, _ := newHandlerClient(t, h, "a")
+	_, bConn := newHandlerClient(t, h, "b")
+	msg := &network.Msg{
+		XType:  network.Msg_connect_req,
+		From:   "a",
+		To:     "b",
+		LinkId: "unsupported",
+		Payload: &network.Msg_Creq{Creq: &network.ConnectRequest{
+			Name:  "unsupported",
+			XType: network.ConnectRequest_tcp,
+		}},
+	}
+	if err := h.onMessage(a, a.conn, msg, 0); !errors.Is(err, errInvalidLink) {
+		t.Fatalf("unsupported connect request = %v", err)
+	}
+	if h.getClient("unsupported", "a") != nil {
+		t.Fatal("unsupported request left a link behind")
+	}
+	select {
+	case <-bConn.writes:
+		t.Fatal("unsupported request was forwarded")
+	default:
+	}
+}
+
 func TestFailedConnectResponseRemovesLink(t *testing.T) {
 	h, a, b, bConn := newLinkHandler(t)
 	msg := &network.Msg{
@@ -253,7 +281,7 @@ func TestConnectRequestEnforcesACL(t *testing.T) {
 		msg := &network.Msg{
 			XType: network.Msg_connect_req, From: "a", To: "c", LinkId: "forbidden-link",
 			Payload: &network.Msg_Creq{Creq: &network.ConnectRequest{
-				Name: "test", XType: network.ConnectRequest_tcp,
+				Name: "test", XType: network.ConnectRequest_shell,
 			}},
 		}
 		if err := h.onMessage(a, a.conn, msg, 0); err != errTargetForbidden {
@@ -270,7 +298,7 @@ func TestConnectRequestEnforcesACL(t *testing.T) {
 		msg := &network.Msg{
 			XType: network.Msg_connect_req, From: "a", To: "b", LinkId: "allowed-link",
 			Payload: &network.Msg_Creq{Creq: &network.ConnectRequest{
-				Name: "test", XType: network.ConnectRequest_tcp,
+				Name: "test", XType: network.ConnectRequest_shell,
 			}},
 		}
 		if err := h.onMessage(a, a.conn, msg, 0); err != nil {
@@ -292,7 +320,7 @@ func TestConnectRequestEnforcesACL(t *testing.T) {
 		msg := &network.Msg{
 			XType: network.Msg_connect_req, From: "c", To: "b", LinkId: "default-link",
 			Payload: &network.Msg_Creq{Creq: &network.ConnectRequest{
-				Name: "test", XType: network.ConnectRequest_tcp,
+				Name: "test", XType: network.ConnectRequest_shell,
 			}},
 		}
 		if err := h.onMessage(c, c.conn, msg, 0); err != nil {
@@ -313,7 +341,7 @@ func TestConnectRequestRejectsUnknownTarget(t *testing.T) {
 		To:     "missing",
 		LinkId: "new-link",
 		Payload: &network.Msg_Creq{Creq: &network.ConnectRequest{
-			Name: "test", XType: network.ConnectRequest_tcp,
+			Name: "test", XType: network.ConnectRequest_shell,
 		}},
 	}
 	if err := h.onMessage(a, a.conn, msg, 0); err == nil {

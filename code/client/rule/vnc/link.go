@@ -5,6 +5,8 @@ import (
 	"image"
 	"image/draw"
 	"image/jpeg"
+	"net"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -26,6 +28,8 @@ type Link struct {
 	// Keep atomic int64 first for alignment on 32-bit platforms.
 	lastActivity int64
 	closeOnce    sync.Once
+	lifecycleMu  sync.Mutex
+	closed       bool
 	settingsMu   sync.Mutex
 	parent       *VNC
 	id           string // link id
@@ -104,11 +108,20 @@ func (link *Link) SetCursor(b bool) {
 
 // Fork fork worker process
 func (link *Link) Fork(confDir string) error {
+	link.lifecycleMu.Lock()
+	defer link.lifecycleMu.Unlock()
+	if link.closed {
+		return net.ErrClosed
+	}
 	p, err := process.CreateWorker(link.parent.Name, confDir, link.showCursor)
 	if err != nil {
 		return err
 	}
 	link.ps = p
+	if link.closed {
+		p.Close()
+		return net.ErrClosed
+	}
 	return nil
 }
 
@@ -147,10 +160,35 @@ func (link *Link) remoteRead() {
 			link.ps.ScrollEvent(msg.GetVscroll())
 		case network.Msg_vnc_clipboard:
 			if msg.GetVclipboard().GetSet() {
-				link.ps.SetClipboard(msg.GetVclipboard())
+				clipboard := msg.GetVclipboard()
+				err := link.ps.SetClipboard(clipboard)
+				total := clipboard.GetChunkTotal()
+				if total == 0 || clipboard.GetChunkIndex()+1 >= total {
+					message := ""
+					if err != nil {
+						message = err.Error()
+						logging.Error("set clipboard: %v", err)
+					}
+					pasteKey := "control"
+					if runtime.GOOS == "darwin" {
+						pasteKey = "command"
+					}
+					if sendErr := link.remote.SendVNCClipboardAck(link.target, link.id, clipboard.GetRequestId(), message, pasteKey); sendErr != nil {
+						logging.Error("send clipboard ack: %v", sendErr)
+					}
+				}
 			} else {
-				data := link.ps.GetClipboard()
-				link.remote.SendVNCClipboardData(link.target, link.id, true, data)
+				item, err := link.ps.GetClipboard(msg.GetVclipboard().GetRequestId())
+				if err != nil {
+					logging.Error("get clipboard: %v", err)
+					if sendErr := link.remote.SendVNCClipboardError(link.target, link.id, msg.GetVclipboard().GetRequestId(), err.Error()); sendErr != nil {
+						logging.Error("send clipboard error: %v", sendErr)
+					}
+					continue
+				}
+				if err := link.remote.SendVNCClipboardResponse(link.target, link.id, msg.GetVclipboard().GetRequestId(), item); err != nil {
+					logging.Error("send clipboard: %v", err)
+				}
 			}
 		}
 	}
@@ -204,17 +242,21 @@ func (link *Link) localRead() {
 // Close close link
 func (link *Link) Close(send bool) {
 	link.closeOnce.Do(func() {
+		link.lifecycleMu.Lock()
+		link.closed = true
 		if link.ps != nil {
 			link.ps.Close()
 		}
+		link.lifecycleMu.Unlock()
 		if send && link.remote != nil {
 			link.remote.SendDisconnect(link.target, link.id)
 		}
-		if link.parent != nil {
-			link.parent.remove(link.id)
-		}
+		// Close the old channel before making the ID reusable.
 		if link.remote != nil {
 			link.remote.ChanClose(link.id)
+		}
+		if link.parent != nil {
+			link.parent.remove(link.id)
 		}
 	})
 }

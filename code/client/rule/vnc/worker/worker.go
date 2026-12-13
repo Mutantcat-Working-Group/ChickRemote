@@ -1,14 +1,15 @@
 package worker
 
 import (
+	"errors"
 	"image"
 	"image/jpeg"
+	"io"
 	"os"
 
 	"github.com/gorilla/websocket"
 	"github.com/lwch/logging"
 	"github.com/lwch/rdesktop"
-	"github.com/lwch/runtime"
 	"google.golang.org/protobuf/proto"
 	"org.mutantcat.chickreomte/code/client/rule/vnc/vncnetwork"
 )
@@ -41,7 +42,13 @@ func (worker *Worker) Do(conn *websocket.Conn) {
 	defer worker.cli.Close()
 	for {
 		_, data, err := conn.ReadMessage()
-		runtime.Assert(err)
+		if err != nil {
+			if !websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) &&
+				!errors.Is(err, io.EOF) {
+				logging.Error("read message: %v", err)
+			}
+			return
+		}
 		var msg vncnetwork.VncMsg
 		err = proto.Unmarshal(data, &msg)
 		if err != nil {
@@ -61,8 +68,15 @@ func (worker *Worker) Do(conn *websocket.Conn) {
 			msg.Payload = &vncnetwork.VncMsg_Data{
 				Data: &data,
 			}
-			enc, _ := proto.Marshal(&msg)
-			conn.WriteMessage(websocket.BinaryMessage, enc)
+			enc, err := proto.Marshal(&msg)
+			if err != nil {
+				logging.Error("marshal capture: %v", err)
+				return
+			}
+			if err := conn.WriteMessage(websocket.BinaryMessage, enc); err != nil {
+				logging.Error("write capture: %v", err)
+				return
+			}
 		case vncnetwork.VncMsg_mouse_event:
 			worker.runMouse(msg.GetMouse())
 		case vncnetwork.VncMsg_keyboard_event:

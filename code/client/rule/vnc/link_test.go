@@ -1,8 +1,10 @@
 package vnc
 
 import (
+	"errors"
 	"image"
 	"image/color"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -91,6 +93,13 @@ func TestRemoveOldLinkKeepsReplacement(t *testing.T) {
 	v.remove("old")
 	if v.GetLink() == nil {
 		t.Fatal("removed replacement")
+	}
+}
+
+func TestForkRejectsClosedLink(t *testing.T) {
+	link := &Link{closed: true}
+	if err := link.Fork("."); !errors.Is(err, net.ErrClosed) {
+		t.Fatalf("Fork on closed link = %v", err)
 	}
 }
 

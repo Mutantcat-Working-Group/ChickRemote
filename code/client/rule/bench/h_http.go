@@ -49,6 +49,10 @@ func (bench *Bench) http(conn *conn.Conn, w http.ResponseWriter, r *http.Request
 	}
 	conn.AddLink(id)
 	conn.SendConnectReq(id, bench.cfg)
+	defer func() {
+		conn.SendDisconnect(bench.cfg.Target, id)
+		conn.ChanClose(id)
+	}()
 	ch := conn.ChanRead(id)
 	if _, err := waitConnect(r.Context(), ch, bench.timeout); err != nil {
 		conn.ChanClose(id)

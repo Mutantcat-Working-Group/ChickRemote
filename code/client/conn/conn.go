@@ -5,8 +5,8 @@ import (
 	"crypto/tls"
 	"errors"
 	"net"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/lwch/logging"
@@ -21,15 +21,16 @@ const dropBlockTimeout = 10 * time.Minute
 // Conn connection
 type Conn struct {
 	sync.RWMutex
-	cfg          *global.Configure            // configure
-	conn         *network.Conn                // connection wrap, read write with timeout
-	read         map[string]chan *network.Msg // link id => channel
-	unknownRead  chan *network.Msg            // read message without link
-	onDisconnect chan string                  // on disconnect channel, the value is clientid
-	write        chan *network.Msg            // write queue
-	writeResults sync.Map                     // *network.Msg => chan error
-	lockDrop     sync.RWMutex                 // drop mutex
-	drop         map[string]time.Time         // drop cache, drop message when this link is closed
+	cfg                 *global.Configure            // configure
+	conn                *network.Conn                // connection wrap, read write with timeout
+	read                map[string]chan *network.Msg // link id => channel
+	unknownRead         chan *network.Msg            // read message without link
+	onDisconnect        chan string                  // on disconnect channel, the value is clientid
+	write               chan *network.Msg            // write queue
+	writeResults        sync.Map                     // *network.Msg => chan error
+	clipboardTransferID atomic.Uint64
+	lockDrop            sync.RWMutex         // drop mutex
+	drop                map[string]time.Time // drop cache, drop message when this link is closed
 	// runtime
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -269,7 +270,8 @@ func (conn *Conn) loopRead() {
 	for {
 		msg, _, err := conn.conn.ReadMessage(conn.cfg.ReadTimeout)
 		if err != nil {
-			if strings.Contains(err.Error(), "i/o timeout") {
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() && !errors.Is(err, network.ErrIncompleteFrame) {
 				timeout++
 				if timeout >= 60 {
 					logging.Error("too many timeout times")

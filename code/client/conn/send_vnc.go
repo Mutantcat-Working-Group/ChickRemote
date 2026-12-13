@@ -145,23 +145,79 @@ func (conn *Conn) SendVNCScroll(to string, id string, x, y int32) {
 	}
 }
 
-// SendVNCClipboardData send vnc clipboard data
+// SendVNCClipboardData sends a text clipboard request/response. It is kept for
+// compatibility; new callers should use SendVNCClipboardItem.
 func (conn *Conn) SendVNCClipboardData(to string, id string, set bool, data string) {
+	_ = conn.SendVNCClipboardItem(to, id, set, network.ClipboardItem{
+		Type: network.VncClipboard_text,
+		MIME: "text/plain",
+		Data: []byte(data),
+	})
+}
+
+// SendVNCClipboardItem sends text, PNG or a file in transport-sized chunks and
+// waits for each actual transport write, so callers get meaningful errors.
+func (conn *Conn) SendVNCClipboardItem(to, id string, set bool, item network.ClipboardItem) error {
+	if !set {
+		_, err := conn.SendVNCClipboardRequest(to, id, conn.clipboardTransferID.Add(1))
+		return err
+	}
+	return conn.SendVNCClipboardResponse(to, id, 0, item)
+}
+
+// SendVNCClipboardRequest asks the remote side for one clipboard item.
+func (conn *Conn) SendVNCClipboardRequest(to, id string, requestID uint64) (uint64, error) {
 	var msg network.Msg
 	msg.To = to
 	msg.XType = network.Msg_vnc_clipboard
 	msg.LinkId = id
-	msg.Payload = &network.Msg_Vclipboard{
-		Vclipboard: &network.VncClipboard{
-			Set:   set,
-			XType: network.VncClipboard_text,
-			Payload: &network.VncClipboard_Data{
-				Data: data,
-			},
-		},
+	msg.Payload = &network.Msg_Vclipboard{Vclipboard: &network.VncClipboard{Set: false, RequestId: requestID}}
+	return conn.sendMessage(&msg)
+}
+
+// SendVNCClipboardAck confirms that the remote native clipboard accepted an item.
+func (conn *Conn) SendVNCClipboardAck(to, id string, requestID uint64, message, pasteKey string) error {
+	var msg network.Msg
+	msg.To = to
+	msg.XType = network.Msg_vnc_clipboard
+	msg.LinkId = id
+	msg.Payload = &network.Msg_Vclipboard{Vclipboard: &network.VncClipboard{
+		Set: true, Ack: true, RequestId: requestID, Error: message, PasteKey: pasteKey,
+	}}
+	_, err := conn.sendMessage(&msg)
+	return err
+}
+
+// SendVNCClipboardError reports a remote clipboard failure to the requester.
+func (conn *Conn) SendVNCClipboardError(to, id string, requestID uint64, message string) error {
+	var msg network.Msg
+	msg.To = to
+	msg.XType = network.Msg_vnc_clipboard
+	msg.LinkId = id
+	msg.Payload = &network.Msg_Vclipboard{Vclipboard: &network.VncClipboard{
+		Set: true, RequestId: requestID, Error: message,
+	}}
+	_, err := conn.sendMessage(&msg)
+	return err
+}
+
+// SendVNCClipboardResponse sends a complete item and correlates every chunk
+// with the request that produced it.
+func (conn *Conn) SendVNCClipboardResponse(to, id string, requestID uint64, item network.ClipboardItem) error {
+	chunks, err := network.NewVNCClipboardChunks(conn.clipboardTransferID.Add(1), item)
+	if err != nil {
+		return err
 	}
-	select {
-	case conn.write <- &msg:
-	case <-time.After(conn.cfg.WriteTimeout):
+	for _, chunk := range chunks {
+		chunk.RequestId = requestID
+		var msg network.Msg
+		msg.To = to
+		msg.XType = network.Msg_vnc_clipboard
+		msg.LinkId = id
+		msg.Payload = &network.Msg_Vclipboard{Vclipboard: chunk}
+		if _, err := conn.sendMessage(&msg); err != nil {
+			return err
+		}
 	}
+	return nil
 }

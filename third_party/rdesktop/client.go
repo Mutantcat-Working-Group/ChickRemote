@@ -85,3 +85,13 @@ func (cli *Client) ClipboardSet(text string) error {
 func (cli *Client) ClipboardGet() (string, error) {
 	return clipboard.Get()
 }
+
+// ClipboardReadAll reads all supported clipboard formats.
+func (cli *Client) ClipboardReadAll() ([]clipboard.Item, error) {
+	return clipboard.ReadAll()
+}
+
+// ClipboardWriteAll replaces the clipboard with text, PNG and/or file items.
+func (cli *Client) ClipboardWriteAll(items []clipboard.Item) error {
+	return clipboard.WriteAll(items)
+}

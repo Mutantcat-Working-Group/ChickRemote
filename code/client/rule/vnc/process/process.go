@@ -16,6 +16,7 @@ import (
 	"github.com/lwch/logging"
 	"google.golang.org/protobuf/proto"
 	"org.mutantcat.chickreomte/code/client/rule/vnc/vncnetwork"
+	"org.mutantcat.chickreomte/code/network"
 	"org.mutantcat.chickreomte/code/utils"
 )
 
@@ -36,6 +37,9 @@ type Process struct {
 	chWrite     chan *vncnetwork.VncMsg
 	chImage     chan *vncnetwork.ImageData
 	chClipboard chan *vncnetwork.ClipboardData
+	chClipboardAck chan *vncnetwork.ClipboardData
+	clipboardMu sync.Mutex
+	clipboardTransfers *network.VNCClipboardAssembler
 }
 
 func (p *Process) doneChan() <-chan struct{} {
@@ -114,10 +118,16 @@ func (p *Process) ws(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			case vncnetwork.VncMsg_clipboard_event:
+				responses := p.chClipboard
+				if msg.GetClipboard().GetAck() {
+					responses = p.chClipboardAck
+				}
 				select {
-				case p.chClipboard <- msg.GetClipboard():
+				case responses <- msg.GetClipboard():
 				case <-p.doneChan():
 					return
+				default:
+					// A timed-out request must not block later worker messages.
 				}
 			default:
 			}

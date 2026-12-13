@@ -5,6 +5,7 @@ package shell
 
 import (
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 
@@ -13,6 +14,11 @@ import (
 
 // Exec execute shell command
 func (link *Link) Exec() error {
+	link.lifecycleMu.Lock()
+	defer link.lifecycleMu.Unlock()
+	if link.closed {
+		return net.ErrClosed
+	}
 	var cmd *exec.Cmd
 	if len(link.parent.cfg.Exec) > 0 {
 		cmd = exec.Command(link.parent.cfg.Exec)
@@ -41,6 +47,11 @@ func (link *Link) Exec() error {
 	link.stdin = f
 	link.stdout = f
 	link.pid = cmd.Process.Pid
+	if link.closed {
+		f.Close()
+		cmd.Process.Kill()
+		return net.ErrClosed
+	}
 	return nil
 }
 

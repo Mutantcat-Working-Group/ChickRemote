@@ -1,6 +1,10 @@
 package process
 
 import (
+	"errors"
+	"net"
+	"time"
+
 	"org.mutantcat.chickreomte/code/client/rule/vnc/vncnetwork"
 	"org.mutantcat.chickreomte/code/network"
 )
@@ -79,47 +83,104 @@ func (p *Process) ScrollEvent(data *network.VncScroll) {
 	p.send(&msg)
 }
 
-// SetClipboard set clipboard data to child process
-func (p *Process) SetClipboard(data *network.VncClipboard) {
-	t := vncnetwork.ClipboardData_unset_type
-	var payload vncnetwork.ClipboardData_Data
-	switch data.GetXType() {
-	case network.VncClipboard_file:
-		t = vncnetwork.ClipboardData_file
-	case network.VncClipboard_image:
-		t = vncnetwork.ClipboardData_image
-	case network.VncClipboard_text:
-		t = vncnetwork.ClipboardData_text
-		payload.Data = data.GetData()
+// SetClipboard reassembles transport chunks before forwarding one complete
+// item to the worker process.
+func (p *Process) SetClipboard(data *network.VncClipboard) error {
+	p.clipboardMu.Lock()
+	if p.clipboardTransfers == nil {
+		p.clipboardTransfers = network.NewVNCClipboardAssembler()
 	}
-	var msg vncnetwork.VncMsg
-	msg.XType = vncnetwork.VncMsg_clipboard_event
-	msg.Payload = &vncnetwork.VncMsg_Clipboard{
-		Clipboard: &vncnetwork.ClipboardData{
-			Set:     data.GetSet(),
-			XType:   t,
-			Payload: &payload,
-		},
+	assembler := p.clipboardTransfers
+	p.clipboardMu.Unlock()
+	item, complete, err := assembler.Add(data)
+	if err != nil || !complete {
+		return err
 	}
-	p.send(&msg)
-}
-
-// GetClipboard get clipboard data from child process
-func (p *Process) GetClipboard() string {
-	var msg vncnetwork.VncMsg
-	msg.XType = vncnetwork.VncMsg_clipboard_event
-	msg.Payload = &vncnetwork.VncMsg_Clipboard{
-		Clipboard: &vncnetwork.ClipboardData{
-			Set: false,
-		},
+	msg := vncnetwork.VncMsg{
+		XType: vncnetwork.VncMsg_clipboard_event,
+		Payload: &vncnetwork.VncMsg_Clipboard{Clipboard: &vncnetwork.ClipboardData{
+			Set:       true,
+			XType:     vncnetwork.ClipboardDataType(item.Type),
+			Name:      item.Name,
+			Mime:      item.MIME,
+			RequestId: data.GetRequestId(),
+		}},
+	}
+	if item.Type == network.VncClipboard_text {
+		msg.GetClipboard().Payload = &vncnetwork.ClipboardData_Data{Data: string(item.Data)}
+	} else {
+		msg.GetClipboard().Payload = &vncnetwork.ClipboardData_BinaryData{BinaryData: item.Data}
 	}
 	if !p.send(&msg) {
-		return ""
+		return net.ErrClosed
 	}
-	select {
-	case data := <-p.chClipboard:
-		return data.GetData()
-	case <-p.doneChan():
-		return ""
+	if p.chClipboardAck == nil {
+		return nil
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case ack := <-p.chClipboardAck:
+			if ack.GetRequestId() != data.GetRequestId() {
+				continue
+			}
+			if ack.GetError() != "" {
+				return errors.New(ack.GetError())
+			}
+			return nil
+		case <-timer.C:
+			return errors.New("clipboard set timeout")
+		case <-p.doneChan():
+			return net.ErrClosed
+		}
+	}
+}
+
+// GetClipboard gets one complete clipboard item from the worker. The timeout
+// prevents a lost response from blocking the VNC event loop forever.
+func (p *Process) GetClipboard(requestID uint64) (network.ClipboardItem, error) {
+	var empty network.ClipboardItem
+	var msg vncnetwork.VncMsg
+	msg.XType = vncnetwork.VncMsg_clipboard_event
+	msg.Payload = &vncnetwork.VncMsg_Clipboard{
+		Clipboard: &vncnetwork.ClipboardData{Set: false, RequestId: requestID},
+	}
+	if !p.send(&msg) {
+		return empty, net.ErrClosed
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case data := <-p.chClipboard:
+			if data.GetRequestId() != requestID {
+				continue
+			}
+			if data.GetError() != "" {
+				return empty, errors.New(data.GetError())
+			}
+			item := network.ClipboardItem{
+				Type: network.VncClipboardType(data.GetXType()),
+				Name: data.GetName(),
+				MIME: data.GetMime(),
+			}
+			if item.Type == network.VncClipboard_text {
+				item.Data = []byte(data.GetData())
+			} else {
+				item.Data = data.GetBinaryData()
+			}
+			if item.Type == network.VncClipboard_text && item.MIME == "" {
+				item.MIME = "text/plain"
+			}
+			if item.Type == network.VncClipboard_image && item.MIME == "" {
+				item.MIME = "image/png"
+			}
+			return item, nil
+		case <-timer.C:
+			return empty, errors.New("clipboard timeout")
+		case <-p.doneChan():
+			return empty, net.ErrClosed
+		}
 	}
 }

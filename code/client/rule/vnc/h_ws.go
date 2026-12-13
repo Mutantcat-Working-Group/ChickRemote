@@ -13,10 +13,10 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/lwch/logging"
-	"github.com/lwch/runtime"
 	"org.mutantcat.chickreomte/code/client/conn"
 	"org.mutantcat.chickreomte/code/network"
 	"org.mutantcat.chickreomte/code/utils"
@@ -74,15 +74,19 @@ func (v *VNC) remoteRead(ctx context.Context, ch <-chan *network.Msg, local *web
 		switch msg.GetXType() {
 		case network.Msg_vnc_image:
 			data, err := decodeImage(msg.GetVimg())
-			runtime.Assert(err)
-			replyImage(local, msg.GetVimg(), data, len(msg.GetVimg().GetData()))
-		case network.Msg_vnc_clipboard:
-			select {
-			case v.chClipboard <- msg.GetVclipboard():
-			case <-ctx.Done():
-				return
-			default:
+			if err != nil {
+				logging.Error("drop invalid vnc image: %v", err)
+				continue
 			}
+			local.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			err = replyImage(local, msg.GetVimg(), data, len(msg.GetVimg().GetData()))
+			local.SetWriteDeadline(time.Time{})
+			if err != nil {
+				logging.Error("write vnc image: %v", err)
+				return
+			}
+		case network.Msg_vnc_clipboard:
+			v.dispatchClipboard(msg.GetVclipboard())
 		default:
 			logging.Error("on message: %s", msg.GetXType().String())
 			return
@@ -121,28 +125,63 @@ func (v *VNC) localRead(ctx context.Context, local *websocket.Conn, link *Link) 
 			link.cadEvent()
 		case "scroll":
 			link.scrollEvent(data)
+		case "clipboard":
+			result := link.clipboardEvent(data)
+			encoded, err := json.Marshal(result)
+			if err == nil {
+				local.SetWriteDeadline(time.Now().Add(10 * time.Second))
+				err = local.WriteMessage(websocket.TextMessage, encoded)
+				local.SetWriteDeadline(time.Time{})
+			}
+			if err != nil {
+				logging.Error("write clipboard result: %v", err)
+				return
+			}
 		}
 	}
 }
 
+const maxVNCPixels = 16 * 1024 * 1024
+
 func decodeImage(data *network.VncImage) ([]byte, error) {
+	info := data.GetXInfo()
+	width, height := info.GetRectWidth(), info.GetRectHeight()
+	screenWidth, screenHeight := info.GetScreenWidth(), info.GetScreenHeight()
+	if width == 0 || height == 0 || screenWidth == 0 || screenHeight == 0 ||
+		info.GetRectX() > screenWidth || info.GetRectY() > screenHeight ||
+		width > screenWidth-info.GetRectX() || height > screenHeight-info.GetRectY() {
+		return nil, errors.New("invalid image rectangle")
+	}
+	if uint64(width)*uint64(height) > maxVNCPixels {
+		return nil, errors.New("image too large")
+	}
 	switch data.GetEncode() {
 	case network.VncImage_raw:
+		if uint64(len(data.GetData())) != uint64(width)*uint64(height)*4 {
+			return nil, errors.New("invalid raw image size")
+		}
 		return data.GetData(), nil
 	case network.VncImage_jpeg:
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data.GetData()))
+		if err != nil {
+			return nil, err
+		}
+		if cfg.Width != int(width) || cfg.Height != int(height) ||
+			uint64(cfg.Width)*uint64(cfg.Height) > maxVNCPixels {
+			return nil, errors.New("invalid jpeg dimensions")
+		}
 		img, err := jpeg.Decode(bytes.NewReader(data.GetData()))
 		if err != nil {
 			return nil, err
 		}
-		// dumpImage(img)
 		rect := img.Bounds()
 		raw := image.NewRGBA(rect)
 		draw.Draw(raw, rect, img, rect.Min, draw.Src)
 		return raw.Pix, nil
 	case network.VncImage_png:
-		// TODO
+		return nil, errors.New("PNG encoding is unsupported")
 	}
-	return nil, errors.New("unsupported")
+	return nil, errors.New("unsupported image encoding")
 }
 
 func dumpImage(img image.Image) {
@@ -159,7 +198,7 @@ func dumpImage(img image.Image) {
 	}
 }
 
-func replyImage(conn *websocket.Conn, msg *network.VncImage, data []byte, srcSize int) {
+func replyImage(conn *websocket.Conn, msg *network.VncImage, data []byte, srcSize int) error {
 	info := msg.GetXInfo()
 	buf := make([]byte, len(data)+28)
 	binary.BigEndian.PutUint32(buf, info.GetScreenWidth())
@@ -170,5 +209,5 @@ func replyImage(conn *websocket.Conn, msg *network.VncImage, data []byte, srcSiz
 	binary.BigEndian.PutUint32(buf[20:], info.GetRectHeight())
 	binary.BigEndian.PutUint32(buf[24:], uint32(srcSize))
 	copy(buf[28:], data)
-	conn.WriteMessage(websocket.BinaryMessage, buf)
+	return conn.WriteMessage(websocket.BinaryMessage, buf)
 }

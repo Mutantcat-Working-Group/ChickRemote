@@ -52,8 +52,13 @@ message clipboard_data {
     type _type = 2;
     oneof payload {
         string data = 10; // text data
-        // TODO
+        bytes binary_data = 11; // PNG image or file data
     }
+    string name = 12;
+    string mime = 13;
+    uint64 request_id = 14;
+    bool ack = 15;
+    string error = 16;
 }
 
 message vnc_msg {
