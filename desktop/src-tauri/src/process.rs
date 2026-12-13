@@ -267,7 +267,7 @@ mod tests {
         let mut engine = Engine::default();
         let mut command = std::process::Command::new("/bin/sh");
         command.args(["-c", "echo $$ > \"$1\"; exec sleep 60", "sh"]);
-        command.arg(pid_file);
+        command.arg(&pid_file);
         if let Err(error) = engine.start(command) {
             let _ = std::fs::write(ready_file, format!("error: {error}"));
             std::process::exit(1);
