@@ -16,6 +16,8 @@ typedef struct {
 
 static NSPasteboard* clipboard = NULL;
 
+void clipboard_free_items(ClipboardItem* items, int count);
+
 void clipboard_init() {
     clipboard = [NSPasteboard generalPasteboard];
 }
