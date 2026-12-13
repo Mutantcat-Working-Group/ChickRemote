@@ -1,6 +1,7 @@
 #import <AppKit/NSPasteboard.h>
 #import <stdbool.h>
 #import <stdlib.h>
+#import <string.h>
 
 #define CLIPBOARD_TEXT 0
 #define CLIPBOARD_IMAGE 1
