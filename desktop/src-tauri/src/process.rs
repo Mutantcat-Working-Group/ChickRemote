@@ -272,6 +272,19 @@ mod tests {
             let _ = std::fs::write(ready_file, format!("error: {error}"));
             std::process::exit(1);
         }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            if let Ok(pid) = std::fs::read_to_string(&pid_file) {
+                if !pid.trim().is_empty() {
+                    break;
+                }
+            }
+            if std::time::Instant::now() >= deadline {
+                let _ = std::fs::write(&ready_file, b"error: sidecar pid was not written");
+                std::process::exit(1);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
         std::fs::write(ready_file, b"ready").unwrap();
         loop {
             std::thread::sleep(std::time::Duration::from_secs(1));

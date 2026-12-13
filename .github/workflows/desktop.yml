@@ -243,7 +243,9 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $installer = (Get-ChildItem desktop/artifacts/*.exe).FullName
+          $version = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $installer = Join-Path (Get-Location) "desktop/artifacts/ChickReomte_${version}_$env:ARTIFACT_PLATFORM.exe"
+          if (-not (Test-Path -LiteralPath $installer)) { throw "NSIS installer not found: $installer" }
           $destination = Join-Path $env:RUNNER_TEMP 'ChickReomte-installed'
           $install = Start-Process -FilePath $installer -ArgumentList '/S', "/D=$destination" -Wait -PassThru
           if ($install.ExitCode -ne 0) { throw "NSIS installation failed: $($install.ExitCode)" }
