@@ -1,4 +1,4 @@
-## 小鸡远程 / ChickReomte 1.1.20261213
+## 小鸡远程 / ChickReomte 1.1.20261214
 
 - 桌面 App 现在可以直接进入内嵌远程会话面板，无需跳转系统浏览器；仍保留“在浏览器打开”入口。
 - Dashboard、VNC、Shell 和 code-server 的静态资源、API 与 WebSocket 均支持跨站 iframe 的 token 认证和 CSP 嵌入。
