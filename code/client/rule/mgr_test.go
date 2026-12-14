@@ -118,7 +118,12 @@ func TestMgrDynamicRuleTTLAndStaticLifetime(t *testing.T) {
 	}
 	mgr.LinkAdded(static)
 	mgr.LinkClosed(static)
-	time.Sleep(50 * time.Millisecond)
+	// Timer callbacks can be delayed on a loaded CI runner; wait for the
+	// expiry instead of assuming it ran within one fixed sleep.
+	deadline := time.Now().Add(2 * time.Second)
+	for managerRuleCount(mgr) != 1 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if got := managerRuleCount(mgr); got != 1 {
 		t.Fatalf("rule count = %d, want only the static rule", got)
 	}
