@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::Mutex,
+    time::{Duration, Instant},
 };
 use tauri::{Manager, State};
 
@@ -200,6 +201,22 @@ fn dashboard_url(port: u16, token: &str) -> String {
     format!("http://127.0.0.1:{port}/?token={token}")
 }
 
+// The sidecar reports running before its dashboard listener is accepting, so
+// wait briefly instead of loading an iframe that immediately shows a blank page.
+fn wait_dashboard(port: u16) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    loop {
+        if std::net::TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_ok() {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("Dashboard did not become ready in time".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn dashboard_runtime(state: &State<Shared>) -> Result<(u16, String), String> {
     let mut runtime = state.lock().map_err(|e| e.to_string())?;
     if !runtime.engine.running()? {
@@ -216,12 +233,14 @@ fn dashboard_runtime(state: &State<Shared>) -> Result<(u16, String), String> {
 #[tauri::command]
 fn open_dashboard(state: State<Shared>) -> Result<String, String> {
     let (port, token) = dashboard_runtime(&state)?;
+    wait_dashboard(port)?;
     Ok(dashboard_url(port, &token))
 }
 
 #[tauri::command]
 fn open_dashboard_browser(state: State<Shared>) -> Result<(), String> {
     let (port, token) = dashboard_runtime(&state)?;
+    wait_dashboard(port)?;
     open::that(dashboard_url(port, &token)).map_err(|e| e.to_string())
 }
 

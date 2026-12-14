@@ -107,14 +107,14 @@ func (link *Link) clipboardEvent(data []byte) clipboardEventResult {
 	requestID := link.parent.clipboardRequestID.Add(1)
 	responses := make(chan *network.VncClipboard, 1)
 	link.parent.clipboardMu.Lock()
-	if link.parent.clipboardWaiters == nil {
-		link.parent.clipboardWaiters = make(map[uint64]chan *network.VncClipboard)
+	if link.parent.clipboardSetWaiters == nil {
+		link.parent.clipboardSetWaiters = make(map[uint64]chan *network.VncClipboard)
 	}
-	link.parent.clipboardWaiters[requestID] = responses
+	link.parent.clipboardSetWaiters[requestID] = responses
 	link.parent.clipboardMu.Unlock()
 	defer func() {
 		link.parent.clipboardMu.Lock()
-		delete(link.parent.clipboardWaiters, requestID)
+		delete(link.parent.clipboardSetWaiters, requestID)
 		link.parent.clipboardMu.Unlock()
 	}()
 	if err := link.remote.SendVNCClipboardResponse(link.target, link.id, requestID, item); err != nil {

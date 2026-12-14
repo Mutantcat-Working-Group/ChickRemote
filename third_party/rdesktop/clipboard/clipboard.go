@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -106,6 +107,9 @@ func validateItems(items []Item) error {
 			item.MIME = "text/plain"
 			if strings.IndexByte(string(item.Data), 0) >= 0 {
 				return fmt.Errorf("clipboard item %d: text cannot contain NUL", i)
+			}
+			if !utf8.Valid(item.Data) {
+				return fmt.Errorf("clipboard item %d: text is not valid UTF-8", i)
 			}
 		case ItemImage:
 			item.MIME = "image/png"

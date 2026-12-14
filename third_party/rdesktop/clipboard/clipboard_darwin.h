@@ -1,3 +1,4 @@
+#import <Foundation/Foundation.h>
 #import <AppKit/NSPasteboard.h>
 #import <stdbool.h>
 #import <stdlib.h>
@@ -25,6 +26,7 @@ void clipboard_init() {
 
 bool set_clipboard_text(const char* data) {
     NSString* str = [NSString stringWithUTF8String:data];
+    if (str == nil) return false;
     return [clipboard setString:str forType:NSPasteboardTypeString];
 }
 
@@ -37,8 +39,8 @@ const char* get_clipboard_text() {
  * The caller owns the returned array and its strings/data and must pass them
  * to clipboard_free_items. */
 int clipboard_read_items(ClipboardItem** out) {
+    @autoreleasepool {
     *out = NULL;
-    NSArray<NSString*>* types = @[NSPasteboardTypeString, NSPasteboardTypePNG, NSFilenamesPboardType];
     NSInteger count = 0;
     NSString* text = [clipboard stringForType:NSPasteboardTypeString];
     NSData* image = [clipboard dataForType:NSPasteboardTypePNG];
@@ -81,6 +83,7 @@ int clipboard_read_items(ClipboardItem** out) {
     }
     *out = items;
     return index;
+    }
 }
 
 void clipboard_free_items(ClipboardItem* items, int count) {
@@ -94,11 +97,14 @@ void clipboard_free_items(ClipboardItem* items, int count) {
 
 bool clipboard_write_items(const char* text, const void* image, int image_size,
                            const char** names, int file_count) {
+    @autoreleasepool {
     NSMutableArray<NSString*>* types = [NSMutableArray array];
     NSMutableArray* values = [NSMutableArray array];
     if (text != NULL) {
+        NSString* value = [NSString stringWithUTF8String:text];
+        if (value == nil) return false;
         [types addObject:NSPasteboardTypeString];
-        [values addObject:[NSString stringWithUTF8String:text]];
+        [values addObject:value];
     }
     if (image != NULL) {
         [types addObject:NSPasteboardTypePNG];
@@ -106,17 +112,28 @@ bool clipboard_write_items(const char* text, const void* image, int image_size,
     }
     NSMutableArray<NSString*>* paths = [NSMutableArray array];
     for (int i = 0; i < file_count; i++) {
-        [paths addObject:[NSString stringWithUTF8String:names[i]]];
+        NSString* value = [NSString stringWithUTF8String:names[i]];
+        if (value == nil) return false;
+        [paths addObject:value];
     }
     if (paths.count > 0) {
         [types addObject:NSFilenamesPboardType];
         [values addObject:paths];
     }
     [clipboard clearContents];
-    NSInteger index = 0;
-    for (NSString* type in types) {
-        if (![clipboard setObject:[values objectAtIndex:index] forType:type]) return false;
-        index++;
+    for (NSUInteger i = 0; i < types.count; i++) {
+        NSString* type = [types objectAtIndex:i];
+        id value = [values objectAtIndex:i];
+        BOOL ok;
+        if ([type isEqualToString:NSPasteboardTypeString]) {
+            ok = [clipboard setString:(NSString*)value forType:type];
+        } else if ([type isEqualToString:NSPasteboardTypePNG]) {
+            ok = [clipboard setData:(NSData*)value forType:type];
+        } else {
+            ok = [clipboard setPropertyList:value forType:type];
+        }
+        if (!ok) return false;
     }
     return true;
+    }
 }

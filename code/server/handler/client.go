@@ -56,7 +56,10 @@ func (c *client) run() {
 			return
 		}
 		c.updated = time.Now()
-		c.parent.parent.onMessage(c, c.conn, msg, size)
+		if err := c.parent.parent.onMessage(c, c.conn, msg, size); err != nil {
+			logging.Error("handle message from %s: %v", c.id, err)
+			c.parent.parent.replyConnectError(c, msg, err)
+		}
 	}
 }
 

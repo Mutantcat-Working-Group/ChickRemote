@@ -27,7 +27,7 @@ function render() {
   <div class="workspace"><section class="configuration"><h2><i data-lucide="monitor"></i>${t.settings}</h2><form id="settings"><fieldset><div class="fields"><label>${t.device}<input id="id" autocomplete="off" maxlength="64" required></label><label>${t.target}<input id="target" autocomplete="off" maxlength="64"></label><label class="wide">${t.relay}<div class="input-icon"><i data-lucide="server"></i><input id="server" placeholder="relay.example.com:6154" required></div></label><label class="wide">${t.secret}<div class="secret-input"><input id="secret" type="password" autocomplete="off" minlength="16" maxlength="4096" required><button id="reveal" type="button" class="icon-button" title="${t.show}" aria-label="${t.show}"><i data-lucide="eye"></i></button></div></label><label>${t.port}<input id="dashboard_port" type="number" min="1024" max="65535" required></label><label class="toggle"><input id="tls" type="checkbox"><span>${t.tls}</span></label></div><div class="form-footer"><button class="secondary" id="save" type="submit"><i data-lucide="save"></i>${t.save}</button></div></fieldset></form></section>
   <aside><h2><i data-lucide="activity"></i>${t.status}</h2><div class="connection-state"><span id="indicator"></span><strong id="state-label"></strong></div><dl><div><dt>${t.local}</dt><dd id="port-label"></dd></div><div><dt>${t.version}</dt><dd>${status.version}</dd></div></dl><div class="actions"><button id="start" class="primary"><i data-lucide="play"></i>${t.start}</button><button id="stop" class="secondary"><i data-lucide="square"></i>${t.stop}</button><button id="dashboard" class="secondary"><i data-lucide="monitor"></i>${t.dashboard}</button><button id="dashboard-browser" class="secondary"><i data-lucide="external-link"></i>${t.dashboardBrowser}</button></div></aside></div>
   <div id="message" role="status" aria-live="polite"></div><section class="logs"><h2>${t.logs}</h2><pre id="logs"></pre></section></main><footer>ChickReomte <span>org.mutantcat.chickreomte</span></footer>
-  <section id="session-view" class="session-view" ${view === 'sessions' ? '' : 'hidden'}><div class="session-toolbar"><button id="session-back" class="secondary"><i data-lucide="arrow-left"></i>${t.back}</button><strong>${t.sessions}</strong><button id="session-browser" class="secondary"><i data-lucide="external-link"></i>${t.dashboardBrowser}</button></div><iframe id="session-frame" title="${t.sessions}" src="${view === 'sessions' ? sessionUrl : ''}" allow="clipboard-read; clipboard-write; fullscreen"></iframe></section>`;
+  ${view === 'sessions' && sessionUrl ? `<section id="session-view" class="session-view"><div class="session-toolbar"><button id="session-back" class="secondary"><i data-lucide="arrow-left"></i>${t.back}</button><strong>${t.sessions}</strong><button id="session-browser" class="secondary"><i data-lucide="external-link"></i>${t.dashboardBrowser}</button></div><iframe id="session-frame" title="${t.sessions}" src="${sessionUrl}" allow="clipboard-read; clipboard-write; fullscreen"></iframe></section>` : ''}`;
   $<HTMLSelectElement>('#language').value = language;
   for (const key of ['id', 'server', 'secret', 'target', 'dashboard_port'] as const) $<HTMLInputElement>(`#${key}`).value = String(settings[key]);
   $<HTMLInputElement>('#tls').checked = settings.tls;
@@ -44,8 +44,10 @@ function render() {
   $('#stop').addEventListener('click', () => void action(() => invoke('stop_client')));
   $('#dashboard').addEventListener('click', () => void action(async () => { sessionUrl = await invoke<string>('open_dashboard'); view = 'sessions'; render(); }));
   $('#dashboard-browser').addEventListener('click', () => void action(() => invoke('open_dashboard_browser')));
-  $('#session-back').addEventListener('click', () => { view = 'settings'; render(); });
-  $('#session-browser').addEventListener('click', () => void action(() => invoke('open_dashboard_browser')));
+  if (view === 'sessions' && sessionUrl) {
+    $('#session-back').addEventListener('click', () => { view = 'settings'; render(); });
+    $('#session-browser').addEventListener('click', () => void action(() => invoke('open_dashboard_browser')));
+  }
   icons(); update();
   if (!isTauri()) message(t.preview);
 }
@@ -55,7 +57,7 @@ function readForm(): Settings {
 }
 function message(text: string, error = false) { $('#message').textContent = text; $('#message').className = error ? 'error' : ''; }
 function update() {
-  if (view === 'sessions' && !status.ready) { view = 'settings'; render(); return; }
+  if (view === 'sessions' && (!status.ready || !sessionUrl)) { view = 'settings'; render(); return; }
   const t = languages[language], text = status.ready ? t.ready : status.running ? t.starting : t.idle;
   $('#status').textContent = text; $('#status').className = `status ${status.ready ? 'online' : ''}`;
   $('#state-label').textContent = text; $('#indicator').className = status.ready ? 'online' : status.running ? 'pending' : '';
@@ -66,7 +68,8 @@ function update() {
   $<HTMLButtonElement>('#stop').disabled = !status.running || busy;
   $<HTMLButtonElement>('#dashboard').disabled = !status.ready || busy;
   $<HTMLButtonElement>('#dashboard-browser').disabled = !status.ready || busy;
-  $<HTMLButtonElement>('#session-browser').disabled = !status.ready || busy;
+  const sessionBrowser = root.querySelector<HTMLButtonElement>('#session-browser');
+  if (sessionBrowser) sessionBrowser.disabled = !status.ready || busy;
 }
 async function action(work: () => Promise<unknown>) {
   if (busy) return;

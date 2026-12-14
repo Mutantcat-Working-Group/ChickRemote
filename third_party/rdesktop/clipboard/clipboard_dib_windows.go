@@ -46,6 +46,9 @@ func dibToPNG(dib []byte) ([]byte, error) {
 	}
 	if maskCount > 0 {
 		if headerSize >= 52 {
+			if len(dib) < 40+maskCount*4 {
+				return nil, errors.New("DIB color masks are truncated")
+			}
 			for i := 0; i < maskCount; i++ {
 				masks[i] = binary.LittleEndian.Uint32(dib[40+i*4:])
 			}
@@ -63,24 +66,23 @@ func dibToPNG(dib []byte) ([]byte, error) {
 	if headerSize >= 52 {
 		paletteStart = headerSize
 	}
-	colorsUsed := 0
-	if headerSize >= 40 {
-		colorsUsed = int(binary.LittleEndian.Uint32(dib[32:36]))
-	}
+	colorsUsed := int64(binary.LittleEndian.Uint32(dib[32:36]))
 	paletteEntries := colorsUsed
 	if bpp <= 8 {
 		if paletteEntries == 0 {
 			paletteEntries = 1 << bpp
 		}
 	}
-	offset = paletteStart + paletteEntries*4
-	if offset > len(dib) {
+	offset64 := int64(paletteStart) + paletteEntries*4
+	if offset64 < 0 || offset64 > int64(len(dib)) {
 		return nil, errors.New("DIB palette is truncated")
 	}
-	rowSize := ((width*bpp + 31) / 32) * 4
-	if rowSize <= 0 || len(dib)-offset < rowSize*height {
+	offset = int(offset64)
+	rowSize64 := ((int64(width)*int64(bpp) + 31) / 32) * 4
+	if rowSize64 <= 0 || int64(len(dib)-offset) < rowSize64*int64(height) {
 		return nil, errors.New("DIB pixel data is truncated")
 	}
+	rowSize := int(rowSize64)
 
 	img := image.NewNRGBA(image.Rect(0, 0, width, height))
 	maskColor := func(pixel uint32, mask uint32) uint8 {
@@ -125,7 +127,7 @@ func dibToPNG(dib []byte) ([]byte, error) {
 				case 1:
 					index = int((row[x/8] >> (7 - uint(x)%8)) & 1)
 				}
-				if index >= paletteEntries {
+				if index >= int(paletteEntries) {
 					return nil, errors.New("DIB palette index is out of range")
 				}
 				palette := dib[paletteStart+index*4:]

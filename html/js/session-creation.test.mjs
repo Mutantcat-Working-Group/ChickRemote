@@ -35,3 +35,15 @@ test('code workspace iframe is bound to the returned session id', () => {
   assert.match(source, /ret\.id/, 'code session response must provide the workspace id');
   assert.match(source, /chickreomte_connection_id=/, 'code iframe must carry its session id');
 });
+
+test('shell resize carries the dashboard token', () => {
+  const path = fileURLToPath(new URL('../shell/index.js', import.meta.url));
+  const source = readFileSync(path, 'utf8');
+  assert.match(source, /\$\.post\(withToken\('\/resize'\)/, 'shell resize must carry the dashboard token');
+});
+
+test('VNC automatic paste does not forward Ctrl+V twice', () => {
+  const path = fileURLToPath(new URL('../vnc/index.js', import.meta.url));
+  const source = readFileSync(path, 'utf8');
+  assert.match(source, /e\.which === 86 && \(e\.ctrlKey \|\| e\.metaKey\)/, 'VNC must defer Ctrl/Cmd+V to the clipboard paste flow');
+});

@@ -38,14 +38,18 @@ type xSelectionOwner struct {
 	window     uint32
 	selection  uint32
 	targets    uint32
-	transfer   uint32
 	atoms      map[uint32]string
 	names      map[string]uint32
 	data       map[string][]byte
 	maxRequest uint16
 	tempDirs   []string
-	incr       *xIncrTransfer
+	incr       map[xIncrKey]*xIncrTransfer
 	closeOnce  sync.Once
+}
+
+type xIncrKey struct {
+	requestor uint32
+	property  uint32
 }
 
 type xIncrTransfer struct {
@@ -62,7 +66,7 @@ func newXSelectionOwner(data map[string][]byte, tempDirs []string) (*xSelectionO
 	if err != nil {
 		return nil, fmt.Errorf("connect to X11 selection: %w", err)
 	}
-	owner := &xSelectionOwner{conn: conn, atoms: make(map[uint32]string), names: make(map[string]uint32), data: data, tempDirs: tempDirs}
+	owner := &xSelectionOwner{conn: conn, atoms: make(map[uint32]string), names: make(map[string]uint32), data: data, tempDirs: tempDirs, incr: make(map[xIncrKey]*xIncrTransfer)}
 	// A stalled or malicious X server must not make clipboard writes block
 	// forever. The deadline only covers setup; serving an owned selection has
 	// no I/O deadline.
@@ -91,7 +95,6 @@ func newXSelectionOwner(data map[string][]byte, tempDirs []string) (*xSelectionO
 	}
 	owner.selection = owner.names[atomClipboard]
 	owner.targets = owner.names[atomTargets]
-	owner.transfer = owner.names[atomProperty]
 	// CreateWindow: InputOnly (class 2), 1x1, on the root window.
 	owner.window = owner.allocID()
 	// CreateWindow fields: depth 1, window id 4, parent 8, geometry follows.
@@ -228,19 +231,31 @@ func writeXRequest(w io.Writer, req []byte) error {
 
 func (o *xSelectionOwner) serve() {
 	defer o.close()
+	defer func() {
+		// A malformed X server reply must not take down the whole client.
+		if recovered := recover(); recovered != nil {
+			fmt.Fprintf(os.Stderr, "x11 selection server: %v\n", recovered)
+		}
+	}()
 	header := make([]byte, 32)
 	for {
 		if _, err := io.ReadFull(o.conn, header); err != nil {
 			return
 		}
-		length := int(binary.BigEndian.Uint16(header[4:6])) * 4
-		if length < 0 || length > 16<<20 {
-			return
+		size := len(header)
+		if header[0] == 1 { // Reply: extra length is a 32-bit word count.
+			extra := uint64(binary.BigEndian.Uint32(header[4:8])) * 4
+			if extra > 16<<20 {
+				return
+			}
+			size += int(extra)
 		}
-		body := make([]byte, length)
+		body := make([]byte, size)
 		copy(body, header)
-		if _, err := io.ReadFull(o.conn, body[32:]); err != nil {
-			return
+		if size > len(header) {
+			if _, err := io.ReadFull(o.conn, body[len(header):]); err != nil {
+				return
+			}
 		}
 		switch body[0] {
 		case 30: // SelectionRequest
@@ -248,10 +263,12 @@ func (o *xSelectionOwner) serve() {
 		case 29: // SelectionClear
 			return
 		case 28: // PropertyNotify
-			if o.incr != nil && body[1] == propertyDelete &&
-				binary.BigEndian.Uint32(body[8:12]) == o.incr.requestor &&
-				binary.BigEndian.Uint32(body[12:16]) == o.incr.property {
-				o.sendIncrChunk()
+			key := xIncrKey{
+				requestor: binary.BigEndian.Uint32(body[8:12]),
+				property:  binary.BigEndian.Uint32(body[12:16]),
+			}
+			if body[1] == propertyDelete && o.incr[key] != nil {
+				o.sendIncrChunk(key)
 			}
 		}
 	}
@@ -263,7 +280,8 @@ func (o *xSelectionOwner) handleRequest(req []byte) {
 	target := binary.BigEndian.Uint32(req[12:16])
 	property := binary.BigEndian.Uint32(req[16:20])
 	if selection != o.selection {
-		property = 0
+		o.notify(requestor, target, 0)
+		return
 	}
 	if property == 0 {
 		property = target
@@ -302,7 +320,11 @@ func (o *xSelectionOwner) handleRequest(req []byte) {
 			_ = writeXRequest(o.conn, selectInput)
 			// INCR announces the total size as one format-32 property value.
 			o.changeProperty(requestor, property, o.names[atomIncr], uint32Bytes(uint32(len(data))))
-			o.incr = &xIncrTransfer{requestor: requestor, property: property, target: target, data: data, chunk: max / 2}
+			if o.incr == nil {
+				o.incr = make(map[xIncrKey]*xIncrTransfer)
+			}
+			key := xIncrKey{requestor: requestor, property: property}
+			o.incr[key] = &xIncrTransfer{requestor: requestor, property: property, target: target, data: data, chunk: max / 2}
 			o.notify(requestor, target, property)
 			return
 		}
@@ -311,18 +333,21 @@ func (o *xSelectionOwner) handleRequest(req []byte) {
 	o.notify(requestor, target, property)
 }
 
-func (o *xSelectionOwner) sendIncrChunk() {
-	if o.incr == nil {
+func (o *xSelectionOwner) sendIncrChunk(key xIncrKey) {
+	transfer := o.incr[key]
+	if transfer == nil {
 		return
 	}
-	end := o.incr.offset + o.incr.chunk
-	if end >= len(o.incr.data) {
-		end = len(o.incr.data)
+	end := transfer.offset + transfer.chunk
+	if end >= len(transfer.data) {
+		end = len(transfer.data)
 	}
-	o.changeProperty(o.incr.requestor, o.incr.property, o.incr.target, o.incr.data[o.incr.offset:end])
-	o.incr.offset = end
-	if end == len(o.incr.data) {
-		o.incr = nil
+	o.changeProperty(transfer.requestor, transfer.property, transfer.target, transfer.data[transfer.offset:end])
+	transfer.offset = end
+	if end == len(transfer.data) {
+		// ICCCM: a zero-length property marks the end of an INCR transfer.
+		o.changeProperty(transfer.requestor, transfer.property, transfer.target, nil)
+		delete(o.incr, key)
 	}
 }
 

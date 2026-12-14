@@ -213,16 +213,26 @@ func (conn *Conn) hookDispatch(msg *network.Msg) bool {
 // handleLinkedMessage linked message handler, return false means break read loop
 func (conn *Conn) handleLinkedMessage(msg *network.Msg) bool {
 	linkID := msg.GetLinkId()
-	if conn.isDrop(linkID) {
+	// Disconnect must be handled before the drop check: otherwise a peer that
+	// disconnects during a slow-frame window leaves its channel registered and
+	// its reader blocked until the drop marker expires.
+	if !conn.hookDispatch(msg) {
 		return true
 	}
-	if !conn.hookDispatch(msg) {
+	if conn.isDrop(linkID) {
 		return true
 	}
 	// Keep the read lock until delivery completes so ChanClose cannot close
 	// a channel while a sender is using it.
 	conn.RLock()
-	defer conn.RUnlock()
+	closeAfter := false
+	var timedOut chan *network.Msg
+	defer func() {
+		conn.RUnlock()
+		if closeAfter {
+			conn.closeChannel(linkID, timedOut)
+		}
+	}()
 	ch := conn.read[linkID]
 	if ch == nil {
 		if conn.isDrop(linkID) {
@@ -251,7 +261,12 @@ func (conn *Conn) handleLinkedMessage(msg *network.Msg) bool {
 			return true
 		case <-timer.C:
 			logging.Error("drop message: %s", msg.GetXType().String())
+			// A single overflow means this reader is no longer keeping up.
+			// Close the session instead of silently discarding every frame for
+			// the next dropBlockTimeout while the link still looks alive.
 			conn.addDrop(linkID)
+			closeAfter = true
+			timedOut = ch
 			return true
 		case <-ticker.C:
 			if conn.isDrop(linkID) {
@@ -355,6 +370,11 @@ func (conn *Conn) keepalive() {
 // AddLink attach read message
 func (conn *Conn) AddLink(id string) {
 	logging.Info("add link %s", id)
+	// A recreated link must not inherit a stale marker from a previous link
+	// that used the same id.
+	conn.lockDrop.Lock()
+	delete(conn.drop, id)
+	conn.lockDrop.Unlock()
 	conn.Lock()
 	if _, ok := conn.read[id]; !ok {
 		conn.read[id] = make(chan *network.Msg, 1024)
@@ -373,10 +393,23 @@ func (conn *Conn) Requeue(id string, msg *network.Msg) {
 	if ch == nil {
 		return
 	}
-	select {
-	case ch <- msg:
-	case <-time.After(conn.cfg.WriteTimeout):
-	case <-conn.ctx.Done():
+	timer := time.NewTimer(conn.cfg.WriteTimeout)
+	defer timer.Stop()
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case ch <- msg:
+			return
+		case <-timer.C:
+			return
+		case <-ticker.C:
+			if conn.isDrop(id) {
+				return
+			}
+		case <-conn.ctx.Done():
+			return
+		}
 	}
 }
 
@@ -429,6 +462,24 @@ func (conn *Conn) checkDrop() {
 // Wait wait for connection closed
 func (conn *Conn) Wait() {
 	<-conn.ctx.Done()
+}
+
+// closeChannel closes only the channel that timed out. The link id may have
+// been recreated while the read lock was held, and closing the replacement
+// would kill a healthy session.
+func (conn *Conn) closeChannel(id string, ch chan *network.Msg) {
+	if ch == nil || ch == conn.unknownRead {
+		return
+	}
+	conn.Lock()
+	defer conn.Unlock()
+	if current := conn.read[id]; current == ch {
+		close(ch)
+		delete(conn.read, id)
+		conn.lockDrop.Lock()
+		conn.drop[id] = time.Now().Add(dropBlockTimeout)
+		conn.lockDrop.Unlock()
+	}
 }
 
 // ChanClose close read chan

@@ -8,6 +8,11 @@
 - 修复跨站 iframe 下静态资源认证、API/WebSocket token 传递和 CSP 限制，避免内嵌页面无样式或 401。
 - 修复 Windows 构建将资源符号链接当成文本占位文件的问题，确保 Dashboard/VNC/code-server 依赖资源正确嵌入。
 - 修复关闭 VNC 会话时链路通道阻塞导致共享中继连接断开的问题，返回配置后 Dashboard 与客户端保持运行。
+- 修复中继丢帧仅标记、不关闭会话导致远端冻结，以及断开消息在丢弃窗口内被忽略、重连链接继承旧丢弃标记的问题。
+- 修复 VNC 剪贴板并发写 WebSocket、响应与请求 ID 冲突、剪贴板等待阻塞输入循环、分片重组内存上限与冲突项残留。
+- 修复 Linux X11 INCR 事件帧长度、跨 selection 请求、macOS NSPasteboard 方法签名、Windows DIB 越界与多文件粘贴。
+- 修复 Shell 在 Windows 上强制 GBK、VNC 双粘贴、内嵌会话空 iframe、Dashboard 未就绪即打开以及 Shell resize 丢失 token。
+- 握手协议升级为 v3，VNC 剪贴板响应新增 `response` 标记；新旧客户端不能混用。
 - 桌面应用图标增加轻微圆角，并同步 Windows、macOS、Linux 图标资源。
 
 ## 1.0.20261213

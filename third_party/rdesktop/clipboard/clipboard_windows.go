@@ -39,6 +39,10 @@ var (
 	rtlMoveMemory = kernel32.NewProc("RtlMoveMemory")
 
 	pngFormat = registerClipboardFormat("PNG")
+
+	// retainedClipboardDirs backs the paths currently advertised through
+	// CF_HDROP. A later successful write replaces and removes them.
+	retainedClipboardDirs []string
 )
 
 func registerClipboardFormat(name string) uintptr {
@@ -228,7 +232,7 @@ func writeAll(items []Item) error {
 	// Successful writes intentionally retain that directory: deleting it would
 	// invalidate the paths for applications that paste later.
 	var tempDirs []string
-	filePaths := make(map[int]string)
+	var filePaths []string
 	committed := false
 	defer func() {
 		if !committed {
@@ -249,7 +253,7 @@ func writeAll(items []Item) error {
 			if err := os.WriteFile(path, item.Data, 0600); err != nil {
 				return fmt.Errorf("write clipboard file %q: %w", item.Name, err)
 			}
-			filePaths[i] = path
+			filePaths = append(filePaths, path)
 		}
 	}
 	if err := waitOpenClipboard(); err != nil {
@@ -286,19 +290,27 @@ func writeAll(items []Item) error {
 				return err
 			}
 		case ItemFile:
-			data, err := makeHDrop([]string{filePaths[i]})
-			if err != nil {
-				return err
-			}
-			h, err := allocBytes(data)
-			if err != nil {
-				return err
-			}
-			if err := setClipboardBytes(cfHDrop, h); err != nil {
-				return err
-			}
+			// All file items share one CF_HDROP entry; setting it per item
+			// would leave only the last path on the clipboard.
 		}
 	}
+	if len(filePaths) > 0 {
+		data, err := makeHDrop(filePaths)
+		if err != nil {
+			return err
+		}
+		h, err := allocBytes(data)
+		if err != nil {
+			return err
+		}
+		if err := setClipboardBytes(cfHDrop, h); err != nil {
+			return err
+		}
+	}
+	for _, dir := range retainedClipboardDirs {
+		os.RemoveAll(dir)
+	}
+	retainedClipboardDirs = tempDirs
 	committed = true
 	return nil
 }

@@ -4,6 +4,8 @@
 - Dashboard、VNC、Shell 和 code-server 的静态资源、API 与 WebSocket 均支持跨站 iframe 的 token 认证和 CSP 嵌入。
 - 修复 Windows 构建时资源符号链接占位文件导致 jQuery、Bootstrap、Font Awesome 等依赖未正确嵌入的问题。
 - 修复关闭 VNC 会话后链路通道阻塞、共享中继连接断开的问题；返回配置后 Dashboard 和客户端继续运行。
+- 修复中继丢帧冻结、断开竞态、VNC 剪贴板并发与 ID 冲突、Linux/macOS/Windows 原生剪贴板边界、Windows Shell 编码、VNC 双粘贴和内嵌会话空 iframe。
+- 握手协议升级为 v3（VNC 剪贴板响应新增 `response` 标记），中继与所有客户端需同步升级。
 - 桌面应用图标增加轻微圆角。
 
 ### 安装与升级 / Installation and Upgrade

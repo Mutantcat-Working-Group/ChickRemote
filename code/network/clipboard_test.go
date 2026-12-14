@@ -80,6 +80,44 @@ func TestClipboardAssemblerLimitsActiveTransfers(t *testing.T) {
 	}
 }
 
+func TestClipboardAssemblerRejectsInvalidUTF8(t *testing.T) {
+	assembler := NewVNCClipboardAssembler()
+	first := &VncClipboard{
+		Set: true, XType: VncClipboard_text, TransferId: 1, ChunkTotal: 2, ChunkIndex: 0,
+		Payload: &VncClipboard_Data{Data: string([]byte{0xff})},
+	}
+	if _, _, err := assembler.Add(first); err != nil {
+		t.Fatal(err)
+	}
+	second := &VncClipboard{
+		Set: true, XType: VncClipboard_text, TransferId: 1, ChunkTotal: 2, ChunkIndex: 1,
+	}
+	if _, _, err := assembler.Add(second); err == nil {
+		t.Fatal("invalid UTF-8 clipboard text was accepted")
+	}
+}
+
+func TestClipboardAssemblerDropsConflictingTransfer(t *testing.T) {
+	assembler := NewVNCClipboardAssembler()
+	base := &VncClipboard{
+		Set: true, XType: VncClipboard_text, TransferId: 1, ChunkTotal: 2, ChunkIndex: 0,
+		Payload: &VncClipboard_Data{Data: "partial"},
+	}
+	if _, _, err := assembler.Add(base); err != nil {
+		t.Fatal(err)
+	}
+	conflict := &VncClipboard{
+		Set: true, XType: VncClipboard_text, TransferId: 1, ChunkTotal: 3, ChunkIndex: 0,
+		Payload: &VncClipboard_Data{Data: "partial"},
+	}
+	if _, _, err := assembler.Add(conflict); err == nil {
+		t.Fatal("conflicting transfer was accepted")
+	}
+	if _, _, err := assembler.Add(base); err != nil {
+		t.Fatalf("conflicting transfer was not discarded: %v", err)
+	}
+}
+
 func TestClipboardRejectsOversizedItem(t *testing.T) {
 	if _, err := NewVNCClipboardChunks(1, ClipboardItem{Type: VncClipboard_text, Data: make([]byte, MaxVNCClipboardSize+1)}); err == nil {
 		t.Fatal("oversized clipboard item was accepted")

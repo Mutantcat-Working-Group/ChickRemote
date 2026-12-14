@@ -55,3 +55,29 @@ func TestDIBToPNGRejectsTruncatedData(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestDIBToPNGRejectsTruncatedColorMasks(t *testing.T) {
+	dib := make([]byte, 52)
+	binary.LittleEndian.PutUint32(dib[0:4], 52)
+	binary.LittleEndian.PutUint32(dib[4:8], 1)
+	binary.LittleEndian.PutUint32(dib[8:12], 1)
+	binary.LittleEndian.PutUint16(dib[12:14], 1)
+	binary.LittleEndian.PutUint16(dib[14:16], 32)
+	binary.LittleEndian.PutUint32(dib[16:20], 6)
+	if _, err := dibToPNG(dib); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+func TestDIBToPNGRejectsHugePalette(t *testing.T) {
+	dib := make([]byte, 40)
+	binary.LittleEndian.PutUint32(dib[0:4], 40)
+	binary.LittleEndian.PutUint32(dib[4:8], 1)
+	binary.LittleEndian.PutUint32(dib[8:12], 1)
+	binary.LittleEndian.PutUint16(dib[12:14], 1)
+	binary.LittleEndian.PutUint16(dib[14:16], 8)
+	binary.LittleEndian.PutUint32(dib[32:36], ^uint32(0))
+	if _, err := dibToPNG(dib); err == nil {
+		t.Fatal("expected error")
+	}
+}

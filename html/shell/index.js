@@ -130,7 +130,7 @@ var page = {
         }
     },
     resize: function() {
-        $.post('/resize', {
+        $.post(withToken('/resize'), {
             id: page.id,
             rows: page.terminal.rows,
             cols: page.terminal.cols

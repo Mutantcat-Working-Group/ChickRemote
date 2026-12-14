@@ -54,6 +54,54 @@ func TestConcurrentDispatchClose(t *testing.T) {
 	}
 }
 
+func TestSlowLinkTimeoutClosesSession(t *testing.T) {
+	c := testConn()
+	c.cfg.WriteTimeout = time.Millisecond
+	c.AddLink("link")
+	ch := c.read["link"]
+	for i := 0; i < cap(ch); i++ {
+		ch <- &network.Msg{}
+	}
+	if !c.handleLinkedMessage(&network.Msg{XType: network.Msg_vnc_image, LinkId: "link"}) {
+		t.Fatal("read loop stopped")
+	}
+	deadline := time.After(time.Second)
+	for {
+		select {
+		case _, ok := <-ch:
+			if !ok {
+				return
+			}
+		case <-deadline:
+			t.Fatal("timed-out link was not closed")
+		}
+	}
+}
+
+func TestDisconnectIsHandledDuringDropWindow(t *testing.T) {
+	c := testConn()
+	c.AddLink("link")
+	c.addDrop("link")
+	c.handleLinkedMessage(&network.Msg{XType: network.Msg_disconnect, LinkId: "link"})
+	select {
+	case <-c.ChanRead("link"):
+	default:
+		t.Fatal("disconnect during drop window did not close the link")
+	}
+}
+
+func TestAddLinkClearsDropMarker(t *testing.T) {
+	c := testConn()
+	c.addDrop("link")
+	c.AddLink("link")
+	c.handleLinkedMessage(&network.Msg{XType: network.Msg_vnc_image, LinkId: "link"})
+	select {
+	case <-c.ChanRead("link"):
+	default:
+		t.Fatal("recreated link inherited a stale drop marker")
+	}
+}
+
 func TestCloseUnblocksFullLinkChannel(t *testing.T) {
 	c := testConn()
 	c.cfg.WriteTimeout = time.Second

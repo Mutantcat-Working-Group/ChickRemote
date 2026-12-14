@@ -83,6 +83,31 @@ func (p *Process) ScrollEvent(data *network.VncScroll) {
 	p.send(&msg)
 }
 
+func (p *Process) registerClipboardWaiter(ack bool, requestID uint64) chan *vncnetwork.ClipboardData {
+	p.clipboardMu.Lock()
+	defer p.clipboardMu.Unlock()
+	waiters := &p.clipboardWaiters
+	if ack {
+		waiters = &p.clipboardAckWaiters
+	}
+	if *waiters == nil {
+		*waiters = make(map[uint64]chan *vncnetwork.ClipboardData)
+	}
+	ch := make(chan *vncnetwork.ClipboardData, 1)
+	(*waiters)[requestID] = ch
+	return ch
+}
+
+func (p *Process) unregisterClipboardWaiter(ack bool, requestID uint64) {
+	p.clipboardMu.Lock()
+	defer p.clipboardMu.Unlock()
+	if ack {
+		delete(p.clipboardAckWaiters, requestID)
+		return
+	}
+	delete(p.clipboardWaiters, requestID)
+}
+
 // SetClipboard reassembles transport chunks before forwarding one complete
 // item to the worker process.
 func (p *Process) SetClipboard(data *network.VncClipboard) error {
@@ -111,29 +136,24 @@ func (p *Process) SetClipboard(data *network.VncClipboard) error {
 	} else {
 		msg.GetClipboard().Payload = &vncnetwork.ClipboardData_BinaryData{BinaryData: item.Data}
 	}
+	requestID := data.GetRequestId()
+	ackCh := p.registerClipboardWaiter(true, requestID)
+	defer p.unregisterClipboardWaiter(true, requestID)
 	if !p.send(&msg) {
 		return net.ErrClosed
 	}
-	if p.chClipboardAck == nil {
-		return nil
-	}
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
-	for {
-		select {
-		case ack := <-p.chClipboardAck:
-			if ack.GetRequestId() != data.GetRequestId() {
-				continue
-			}
-			if ack.GetError() != "" {
-				return errors.New(ack.GetError())
-			}
-			return nil
-		case <-timer.C:
-			return errors.New("clipboard set timeout")
-		case <-p.doneChan():
-			return net.ErrClosed
+	select {
+	case ack := <-ackCh:
+		if ack.GetError() != "" {
+			return errors.New(ack.GetError())
 		}
+		return nil
+	case <-timer.C:
+		return errors.New("clipboard set timeout")
+	case <-p.doneChan():
+		return net.ErrClosed
 	}
 }
 
@@ -141,6 +161,8 @@ func (p *Process) SetClipboard(data *network.VncClipboard) error {
 // prevents a lost response from blocking the VNC event loop forever.
 func (p *Process) GetClipboard(requestID uint64) (network.ClipboardItem, error) {
 	var empty network.ClipboardItem
+	responses := p.registerClipboardWaiter(false, requestID)
+	defer p.unregisterClipboardWaiter(false, requestID)
 	var msg vncnetwork.VncMsg
 	msg.XType = vncnetwork.VncMsg_clipboard_event
 	msg.Payload = &vncnetwork.VncMsg_Clipboard{
@@ -151,36 +173,31 @@ func (p *Process) GetClipboard(requestID uint64) (network.ClipboardItem, error) 
 	}
 	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
-	for {
-		select {
-		case data := <-p.chClipboard:
-			if data.GetRequestId() != requestID {
-				continue
-			}
-			if data.GetError() != "" {
-				return empty, errors.New(data.GetError())
-			}
-			item := network.ClipboardItem{
-				Type: network.VncClipboardType(data.GetXType()),
-				Name: data.GetName(),
-				MIME: data.GetMime(),
-			}
-			if item.Type == network.VncClipboard_text {
-				item.Data = []byte(data.GetData())
-			} else {
-				item.Data = data.GetBinaryData()
-			}
-			if item.Type == network.VncClipboard_text && item.MIME == "" {
-				item.MIME = "text/plain"
-			}
-			if item.Type == network.VncClipboard_image && item.MIME == "" {
-				item.MIME = "image/png"
-			}
-			return item, nil
-		case <-timer.C:
-			return empty, errors.New("clipboard timeout")
-		case <-p.doneChan():
-			return empty, net.ErrClosed
+	select {
+	case data := <-responses:
+		if data.GetError() != "" {
+			return empty, errors.New(data.GetError())
 		}
+		item := network.ClipboardItem{
+			Type: network.VncClipboardType(data.GetXType()),
+			Name: data.GetName(),
+			MIME: data.GetMime(),
+		}
+		if item.Type == network.VncClipboard_text {
+			item.Data = []byte(data.GetData())
+		} else {
+			item.Data = data.GetBinaryData()
+		}
+		if item.Type == network.VncClipboard_text && item.MIME == "" {
+			item.MIME = "text/plain"
+		}
+		if item.Type == network.VncClipboard_image && item.MIME == "" {
+			item.MIME = "image/png"
+		}
+		return item, nil
+	case <-timer.C:
+		return empty, errors.New("clipboard timeout")
+	case <-p.doneChan():
+		return empty, net.ErrClosed
 	}
 }

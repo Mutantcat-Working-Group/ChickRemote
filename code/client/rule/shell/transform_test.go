@@ -22,6 +22,30 @@ func TestOutputDecoderPreservesSplitUTF8(t *testing.T) {
 	}
 }
 
+func TestOutputDecoderPrefersUTF8(t *testing.T) {
+	want := []byte("你好，PowerShell")
+	var decoder outputDecoder
+	got := append(decoder.Decode(want), decoder.Flush()...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("decoded %q, want %q", got, want)
+	}
+}
+
+func TestOutputDecoderFallsBackToGBK(t *testing.T) {
+	// Use text whose GBK bytes are not also valid UTF-8, since the two
+	// encodings are ambiguous for some short sequences.
+	want := []byte("世界\n")
+	encoded, err := simplifiedchinese.GBK.NewEncoder().Bytes(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoder outputDecoder
+	got := append(decoder.Decode(encoded), decoder.Flush()...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("decoded %q, want %q", got, want)
+	}
+}
+
 func TestOutputDecoderPreservesSplitGBK(t *testing.T) {
 	want := []byte("你好")
 	encoded, err := simplifiedchinese.GBK.NewEncoder().Bytes(want)

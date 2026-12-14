@@ -33,7 +33,7 @@ func TestWriteHandshakeAnswersChallenge(t *testing.T) {
 			From:  "server",
 			Payload: &network.Msg_Hsp{Hsp: &network.HandshakePayload{
 				Nonce:    nonce,
-				Protocol: 2,
+				Protocol: network.HandshakeProtocol,
 			}},
 		}
 		if err := server.WriteMessage(challenge, time.Second); err != nil {
@@ -56,7 +56,7 @@ func TestWriteHandshakeAnswersChallenge(t *testing.T) {
 		t.Fatalf("unexpected handshake message: %v", msg)
 	}
 	hsp := msg.GetHsp()
-	if hsp.GetProtocol() != 2 || hsp.GetClientId() != cfg.ID {
+	if hsp.GetProtocol() != network.HandshakeProtocol || hsp.GetClientId() != cfg.ID {
 		t.Fatalf("handshake identity/protocol = %q/%d", hsp.GetClientId(), hsp.GetProtocol())
 	}
 	if string(hsp.GetNonce()) != string(nonce) {
@@ -81,7 +81,7 @@ func TestWriteHandshakeRejectsInvalidChallenge(t *testing.T) {
 				XType: network.Msg_handshake,
 				From:  "server",
 				Payload: &network.Msg_Hsp{Hsp: &network.HandshakePayload{
-					Nonce: []byte("nonce"), Protocol: 2,
+					Nonce: []byte("nonce"), Protocol: network.HandshakeProtocol,
 				}},
 			},
 		},
@@ -101,7 +101,7 @@ func TestWriteHandshakeRejectsInvalidChallenge(t *testing.T) {
 				XType: network.Msg_handshake_challenge,
 				From:  "server",
 				Payload: &network.Msg_Hsp{Hsp: &network.HandshakePayload{
-					Protocol: 2,
+					Protocol: network.HandshakeProtocol,
 				}},
 			},
 		},

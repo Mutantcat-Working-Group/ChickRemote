@@ -1,7 +1,6 @@
 package shell
 
 import (
-	"runtime"
 	"unicode/utf8"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
@@ -64,15 +63,14 @@ func (d *outputDecoder) Decode(data []byte) []byte {
 	d.pending = append(d.pending, data...)
 	data = d.pending
 	if d.encoding == shellEncodingUnknown {
-		// Native Windows console output is still commonly GBK/OEM. UTF-8 and
-		// GBK are ambiguous for some short byte sequences, so use the platform
-		// default instead of guessing from the first character.
-		if runtime.GOOS == "windows" {
-			d.encoding = shellEncodingGBK
-		} else if isASCII(data) {
+		// Modern Windows shells emit UTF-8, while older native consoles still
+		// use GBK/OEM. Prefer valid UTF-8 and only fall back to GBK; guessing
+		// GBK first corrupts output from PowerShell and other UTF-8 shells.
+		if isASCII(data) {
 			d.pending = nil
 			return append([]byte(nil), data...)
-		} else if utf8.Valid(data) {
+		}
+		if utf8.Valid(data) {
 			d.encoding = shellEncodingUTF8
 		} else if incompleteUTF8Suffix(data) > 0 {
 			return nil

@@ -228,6 +228,27 @@ func (h *Handler) onMessage(from *client, conn *network.Conn, msg *network.Msg, 
 	return nil
 }
 
+// replyConnectError reports a rejected connect request to its sender. Without
+// this the requester waits for read_timeout and only sees a generic 502.
+func (h *Handler) replyConnectError(c *client, msg *network.Msg, cause error) {
+	if c == nil || msg == nil || msg.GetXType() != network.Msg_connect_req {
+		return
+	}
+	rep := &network.Msg{
+		From:   "server",
+		To:     c.id,
+		LinkId: msg.GetLinkId(),
+		XType:  network.Msg_connect_rep,
+		Payload: &network.Msg_Crep{Crep: &network.ConnectResponse{
+			Ok:  false,
+			Msg: cause.Error(),
+		}},
+	}
+	if err := c.writeMessage(rep); err != nil {
+		logging.Error("reply connect error to %s: %v", c.id, err)
+	}
+}
+
 func (h *Handler) targetAllowed(from, to string) bool {
 	if h.cfg == nil {
 		return true

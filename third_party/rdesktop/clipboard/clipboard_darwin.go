@@ -1,7 +1,7 @@
 package clipboard
 
 /*
-#cgo CFLAGS: -x objective-c
+#cgo CFLAGS: -x objective-c -Werror=objc-method-access
 #cgo LDFLAGS: -framework Cocoa
 #include "clipboard_darwin.h"
 #include <stdlib.h>
@@ -14,6 +14,11 @@ import (
 	"path/filepath"
 	"unsafe"
 )
+
+// retainedClipboardDirs are the temporary directories backing the paths that
+// the current NSPasteboard file entry points at. They are replaced on the next
+// successful write, when the old paths are no longer referenced.
+var retainedClipboardDirs []string
 
 func init() {
 	C.clipboard_init()
@@ -141,6 +146,10 @@ func writeAll(items []Item) error {
 	} else if !C.clipboard_write_items(text, image, imageSize, nil, 0) {
 		return errors.New("failed to write NSPasteboard")
 	}
+	for _, dir := range retainedClipboardDirs {
+		os.RemoveAll(dir)
+	}
+	retainedClipboardDirs = tempDirs
 	committed = true
 	return nil
 }

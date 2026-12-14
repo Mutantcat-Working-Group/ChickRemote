@@ -54,21 +54,47 @@ func TestWriteClipboardResponseJSONAndFile(t *testing.T) {
 	}
 }
 
-func TestDispatchClipboardUsesRequestID(t *testing.T) {
-	v := &VNC{clipboardWaiters: make(map[uint64]chan *network.VncClipboard)}
+func TestDispatchClipboardUsesRequestIDAndDirection(t *testing.T) {
+	v := &VNC{
+		clipboardGetWaiters: make(map[uint64]chan *network.VncClipboard),
+		clipboardSetWaiters: make(map[uint64]chan *network.VncClipboard),
+	}
+	// Both sides allocate request ids independently, so the same numeric id
+	// can exist in both directions at once.
 	requestID := v.clipboardRequestID.Add(1)
-	responses := make(chan *network.VncClipboard, 2)
-	v.clipboardWaiters[requestID] = responses
-	other := &network.VncClipboard{RequestId: requestID + 1}
-	v.dispatchClipboard(other)
+	getResponses := make(chan *network.VncClipboard, 2)
+	setResponses := make(chan *network.VncClipboard, 2)
+	v.clipboardGetWaiters[requestID] = getResponses
+	v.clipboardSetWaiters[requestID] = setResponses
+
+	v.dispatchClipboard(&network.VncClipboard{RequestId: requestID})
 	select {
-	case <-responses:
-		t.Fatal("response for another request was delivered")
+	case <-getResponses:
+		t.Fatal("request without response flag was delivered")
+	case <-setResponses:
+		t.Fatal("request without response flag was delivered")
 	default:
 	}
-	want := &network.VncClipboard{RequestId: requestID}
-	v.dispatchClipboard(want)
-	if got := <-responses; got != want {
-		t.Fatal("matching response was not delivered")
+
+	getReply := &network.VncClipboard{RequestId: requestID, Response: true}
+	v.dispatchClipboard(getReply)
+	if got := <-getResponses; got != getReply {
+		t.Fatal("GET response was not delivered to the GET waiter")
+	}
+	select {
+	case <-setResponses:
+		t.Fatal("GET response was delivered to the SET waiter")
+	default:
+	}
+
+	setReply := &network.VncClipboard{RequestId: requestID, Response: true, Ack: true}
+	v.dispatchClipboard(setReply)
+	if got := <-setResponses; got != setReply {
+		t.Fatal("SET ack was not delivered to the SET waiter")
+	}
+	select {
+	case <-getResponses:
+		t.Fatal("SET ack was delivered to the GET waiter")
+	default:
 	}
 }

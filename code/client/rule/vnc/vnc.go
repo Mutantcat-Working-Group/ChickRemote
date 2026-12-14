@@ -25,17 +25,17 @@ var errVNCAlreadyLinked = errors.New("VNC rule already has an active link")
 // VNC vnc handler
 type VNC struct {
 	sync.RWMutex
-	Name               string
-	cfg                *global.Rule
-	link               *Link
-	readTimeout        time.Duration
-	writeTimeout       time.Duration
-	clipboardTransfers *network.VNCClipboardAssembler
-	clipboardRequestID atomic.Uint64
-	clipboardMu        sync.Mutex
-	clipboardWaiters   map[uint64]chan *network.VncClipboard
-	idleTimeout        time.Duration
-	manager            *rule.Mgr
+	Name                string
+	cfg                 *global.Rule
+	link                *Link
+	readTimeout         time.Duration
+	writeTimeout        time.Duration
+	clipboardRequestID  atomic.Uint64
+	clipboardMu         sync.Mutex
+	clipboardGetWaiters map[uint64]chan *network.VncClipboard
+	clipboardSetWaiters map[uint64]chan *network.VncClipboard
+	idleTimeout         time.Duration
+	manager             *rule.Mgr
 }
 
 // GetLink get current vnc link
@@ -48,13 +48,13 @@ func (v *VNC) GetLink() *Link {
 // New new vnc
 func New(cfg *global.Rule, readTimeout, writeTimeout time.Duration) *VNC {
 	return &VNC{
-		Name:               cfg.Name,
-		cfg:                cfg,
-		readTimeout:        readTimeout,
-		writeTimeout:       writeTimeout,
-		clipboardTransfers: network.NewVNCClipboardAssembler(),
-		clipboardWaiters:   make(map[uint64]chan *network.VncClipboard),
-		idleTimeout:        VNCSessionIdleTTL,
+		Name:                cfg.Name,
+		cfg:                 cfg,
+		readTimeout:         readTimeout,
+		writeTimeout:        writeTimeout,
+		clipboardGetWaiters: make(map[uint64]chan *network.VncClipboard),
+		clipboardSetWaiters: make(map[uint64]chan *network.VncClipboard),
+		idleTimeout:         VNCSessionIdleTTL,
 	}
 }
 
@@ -78,10 +78,12 @@ func (v *VNC) NewLinkWithError(id, remote string, localConn net.Conn, remoteConn
 		remoteConn.AddLink(id)
 	}
 	link := &Link{
-		parent: v,
-		id:     id,
-		target: remote,
-		remote: remoteConn,
+		parent:        v,
+		id:            id,
+		target:        remote,
+		remote:        remoteConn,
+		clipboardCh:   make(chan *network.VncClipboard, 1024),
+		clipboardDone: make(chan struct{}),
 	}
 	link.touch()
 	v.link = link

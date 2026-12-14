@@ -11,7 +11,8 @@ const (
 	VNCClipboardChunkSize = 32 * 1024
 	MaxVNCClipboardSize   = 16 * 1024 * 1024
 	maxClipboardChunks    = MaxVNCClipboardSize/VNCClipboardChunkSize + 1
-	maxClipboardTransfers = 64
+	maxClipboardTransfers = 4
+	maxClipboardAssembly  = 32 * 1024 * 1024
 	clipboardTransferTTL  = time.Minute
 )
 
@@ -158,9 +159,15 @@ func (a *VNCClipboardAssembler) Add(chunk *VncClipboard) (ClipboardItem, bool, e
 	}
 	if transfer.total != total || transfer.item.Type != item.Type ||
 		transfer.item.Name != item.Name || transfer.item.MIME != item.MIME {
+		delete(a.transfers, chunk.GetTransferId())
 		return empty, false, errors.New("conflicting clipboard transfer")
 	}
-	if uint64(len(transfer.data))+uint64(len(data)) > MaxVNCClipboardSize {
+	totalBytes := uint64(0)
+	for _, active := range a.transfers {
+		totalBytes += uint64(len(active.data))
+	}
+	if totalBytes+uint64(len(data)) > maxClipboardAssembly ||
+		uint64(len(transfer.data))+uint64(len(data)) > MaxVNCClipboardSize {
 		return empty, false, errors.New("clipboard item too large")
 	}
 	if index != transfer.next {
@@ -174,6 +181,9 @@ func (a *VNCClipboardAssembler) Add(chunk *VncClipboard) (ClipboardItem, bool, e
 	}
 	item.Data = append([]byte(nil), transfer.data...)
 	delete(a.transfers, chunk.GetTransferId())
+	if item.Type == VncClipboard_text && !utf8.Valid(item.Data) {
+		return empty, false, errors.New("clipboard text is not valid UTF-8")
+	}
 	return item, true, nil
 }
 

@@ -60,6 +60,7 @@ func TestValidateItemsRejectsUnsupportedAndInvalidData(t *testing.T) {
 	}{
 		{"type", Item{Type: "other"}},
 		{"NUL text", Item{Type: ItemText, Data: []byte{'a', 0, 'b'}}},
+		{"invalid UTF-8 text", Item{Type: ItemText, Data: []byte{0xff, 0xfe}}},
 		{"image", Item{Type: ItemImage, Data: []byte("not PNG")}},
 		{"file name", Item{Type: ItemFile}},
 		{"file traversal", Item{Type: ItemFile, Name: "../secret"}},

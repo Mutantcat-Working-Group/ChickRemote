@@ -36,10 +36,12 @@ type Link struct {
 	target       string // target id
 	remote       *conn.Conn
 	// vnc
-	ps         *process.Process
-	quality    uint32
-	showCursor bool
-	img        *image.RGBA
+	ps            *process.Process
+	clipboardCh   chan *network.VncClipboard
+	clipboardDone chan struct{}
+	quality       uint32
+	showCursor    bool
+	img           *image.RGBA
 	// runtime
 	statsMu    sync.RWMutex
 	sendBytes  uint64
@@ -133,6 +135,7 @@ func (link *Link) Forward() {
 	}
 	go link.remoteRead()
 	go link.localRead()
+	go link.clipboardLoop()
 }
 
 func (link *Link) remoteRead() {
@@ -159,37 +162,71 @@ func (link *Link) remoteRead() {
 		case network.Msg_vnc_scroll:
 			link.ps.ScrollEvent(msg.GetVscroll())
 		case network.Msg_vnc_clipboard:
-			if msg.GetVclipboard().GetSet() {
-				clipboard := msg.GetVclipboard()
-				err := link.ps.SetClipboard(clipboard)
-				total := clipboard.GetChunkTotal()
-				if total == 0 || clipboard.GetChunkIndex()+1 >= total {
-					message := ""
-					if err != nil {
-						message = err.Error()
-						logging.Error("set clipboard: %v", err)
-					}
-					pasteKey := "control"
-					if runtime.GOOS == "darwin" {
-						pasteKey = "command"
-					}
-					if sendErr := link.remote.SendVNCClipboardAck(link.target, link.id, clipboard.GetRequestId(), message, pasteKey); sendErr != nil {
-						logging.Error("send clipboard ack: %v", sendErr)
-					}
-				}
-			} else {
-				item, err := link.ps.GetClipboard(msg.GetVclipboard().GetRequestId())
-				if err != nil {
-					logging.Error("get clipboard: %v", err)
-					if sendErr := link.remote.SendVNCClipboardError(link.target, link.id, msg.GetVclipboard().GetRequestId(), err.Error()); sendErr != nil {
-						logging.Error("send clipboard error: %v", sendErr)
-					}
-					continue
-				}
-				if err := link.remote.SendVNCClipboardResponse(link.target, link.id, msg.GetVclipboard().GetRequestId(), item); err != nil {
-					logging.Error("send clipboard: %v", err)
-				}
+			clipboard := msg.GetVclipboard()
+			// A controlled endpoint receives clipboard requests (GET and SET)
+			// from the controller. Both may carry the response flag, so they
+			// still have to be applied here.
+			if clipboard == nil {
+				continue
 			}
+			// Clipboard transfer can wait for a worker acknowledgement; keep it
+			// off the input loop so mouse and keyboard remain responsive.
+			select {
+			case link.clipboardCh <- clipboard:
+			case <-link.clipboardDone:
+				return
+			}
+		}
+	}
+}
+
+func (link *Link) clipboardLoop() {
+	defer utils.Recover("clipboard")
+	for {
+		select {
+		case <-link.clipboardDone:
+			return
+		case clipboard := <-link.clipboardCh:
+			link.handleClipboard(clipboard)
+		}
+	}
+}
+
+func (link *Link) handleClipboard(clipboard *network.VncClipboard) {
+	if clipboard == nil || link.ps == nil {
+		return
+	}
+	if clipboard.GetSet() {
+		err := link.ps.SetClipboard(clipboard)
+		total := clipboard.GetChunkTotal()
+		if total == 0 || clipboard.GetChunkIndex()+1 >= total {
+			message := ""
+			if err != nil {
+				message = err.Error()
+				logging.Error("set clipboard: %v", err)
+			}
+			pasteKey := "control"
+			if runtime.GOOS == "darwin" {
+				pasteKey = "command"
+			}
+			if sendErr := link.remote.SendVNCClipboardAck(link.target, link.id, clipboard.GetRequestId(), message, pasteKey); sendErr != nil {
+				logging.Error("send clipboard ack: %v", sendErr)
+			}
+		}
+		return
+	}
+	item, err := link.ps.GetClipboard(clipboard.GetRequestId())
+	if err != nil {
+		logging.Error("get clipboard: %v", err)
+		if sendErr := link.remote.SendVNCClipboardError(link.target, link.id, clipboard.GetRequestId(), err.Error()); sendErr != nil {
+			logging.Error("send clipboard error: %v", sendErr)
+		}
+		return
+	}
+	if err := link.remote.SendVNCClipboardResponse(link.target, link.id, clipboard.GetRequestId(), item); err != nil {
+		logging.Error("send clipboard: %v", err)
+		if sendErr := link.remote.SendVNCClipboardError(link.target, link.id, clipboard.GetRequestId(), err.Error()); sendErr != nil {
+			logging.Error("send clipboard error: %v", sendErr)
 		}
 	}
 }
@@ -244,6 +281,9 @@ func (link *Link) Close(send bool) {
 	link.closeOnce.Do(func() {
 		link.lifecycleMu.Lock()
 		link.closed = true
+		if link.clipboardDone != nil {
+			close(link.clipboardDone)
+		}
 		if link.ps != nil {
 			link.ps.Close()
 		}

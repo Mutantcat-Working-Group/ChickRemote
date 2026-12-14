@@ -145,26 +145,6 @@ func (conn *Conn) SendVNCScroll(to string, id string, x, y int32) {
 	}
 }
 
-// SendVNCClipboardData sends a text clipboard request/response. It is kept for
-// compatibility; new callers should use SendVNCClipboardItem.
-func (conn *Conn) SendVNCClipboardData(to string, id string, set bool, data string) {
-	_ = conn.SendVNCClipboardItem(to, id, set, network.ClipboardItem{
-		Type: network.VncClipboard_text,
-		MIME: "text/plain",
-		Data: []byte(data),
-	})
-}
-
-// SendVNCClipboardItem sends text, PNG or a file in transport-sized chunks and
-// waits for each actual transport write, so callers get meaningful errors.
-func (conn *Conn) SendVNCClipboardItem(to, id string, set bool, item network.ClipboardItem) error {
-	if !set {
-		_, err := conn.SendVNCClipboardRequest(to, id, conn.clipboardTransferID.Add(1))
-		return err
-	}
-	return conn.SendVNCClipboardResponse(to, id, 0, item)
-}
-
 // SendVNCClipboardRequest asks the remote side for one clipboard item.
 func (conn *Conn) SendVNCClipboardRequest(to, id string, requestID uint64) (uint64, error) {
 	var msg network.Msg
@@ -182,7 +162,7 @@ func (conn *Conn) SendVNCClipboardAck(to, id string, requestID uint64, message, 
 	msg.XType = network.Msg_vnc_clipboard
 	msg.LinkId = id
 	msg.Payload = &network.Msg_Vclipboard{Vclipboard: &network.VncClipboard{
-		Set: true, Ack: true, RequestId: requestID, Error: message, PasteKey: pasteKey,
+		Set: true, Ack: true, Response: true, RequestId: requestID, Error: message, PasteKey: pasteKey,
 	}}
 	_, err := conn.sendMessage(&msg)
 	return err
@@ -195,7 +175,7 @@ func (conn *Conn) SendVNCClipboardError(to, id string, requestID uint64, message
 	msg.XType = network.Msg_vnc_clipboard
 	msg.LinkId = id
 	msg.Payload = &network.Msg_Vclipboard{Vclipboard: &network.VncClipboard{
-		Set: true, RequestId: requestID, Error: message,
+		Set: true, Response: true, RequestId: requestID, Error: message,
 	}}
 	_, err := conn.sendMessage(&msg)
 	return err
@@ -210,6 +190,7 @@ func (conn *Conn) SendVNCClipboardResponse(to, id string, requestID uint64, item
 	}
 	for _, chunk := range chunks {
 		chunk.RequestId = requestID
+		chunk.Response = true
 		var msg network.Msg
 		msg.To = to
 		msg.XType = network.Msg_vnc_clipboard

@@ -28,18 +28,18 @@ const (
 // Process process
 type Process struct {
 	// Keep the atomic PID aligned on 32-bit platforms.
-	pid         int64
-	initOnce    sync.Once
-	closeOnce   sync.Once
-	done        chan struct{}
-	captureMu   sync.Mutex
-	srv         *http.Server
-	chWrite     chan *vncnetwork.VncMsg
-	chImage     chan *vncnetwork.ImageData
-	chClipboard chan *vncnetwork.ClipboardData
-	chClipboardAck chan *vncnetwork.ClipboardData
-	clipboardMu sync.Mutex
-	clipboardTransfers *network.VNCClipboardAssembler
+	pid                 int64
+	initOnce            sync.Once
+	closeOnce           sync.Once
+	done                chan struct{}
+	captureMu           sync.Mutex
+	srv                 *http.Server
+	chWrite             chan *vncnetwork.VncMsg
+	chImage             chan *vncnetwork.ImageData
+	clipboardMu         sync.Mutex
+	clipboardWaiters    map[uint64]chan *vncnetwork.ClipboardData
+	clipboardAckWaiters map[uint64]chan *vncnetwork.ClipboardData
+	clipboardTransfers  *network.VNCClipboardAssembler
 }
 
 func (p *Process) doneChan() <-chan struct{} {
@@ -118,16 +118,20 @@ func (p *Process) ws(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			case vncnetwork.VncMsg_clipboard_event:
-				responses := p.chClipboard
-				if msg.GetClipboard().GetAck() {
-					responses = p.chClipboardAck
+				clipboard := msg.GetClipboard()
+				p.clipboardMu.Lock()
+				responses := p.clipboardWaiters[clipboard.GetRequestId()]
+				if clipboard.GetAck() {
+					responses = p.clipboardAckWaiters[clipboard.GetRequestId()]
 				}
-				select {
-				case responses <- msg.GetClipboard():
-				case <-p.doneChan():
-					return
-				default:
-					// A timed-out request must not block later worker messages.
+				p.clipboardMu.Unlock()
+				if responses != nil {
+					select {
+					case responses <- clipboard:
+					default:
+						// Each waiter has its own buffered slot; a duplicate
+						// worker reply must not block later messages.
+					}
 				}
 			default:
 			}

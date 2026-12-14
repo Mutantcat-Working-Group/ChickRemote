@@ -125,6 +125,6 @@ ssl:
 
 程序和系统服务名称为 `chickreomte-svr`、`chickreomte-cli`。先用旧程序停止并卸载旧服务，再安装新服务，并更新部署脚本中的程序名。备份并保留配置和密钥，重新建立浏览器会话。
 
-当前握手协议为 v2，与旧客户端不兼容。升级时请同时更新中继和所有客户端；不要混用旧版与新版的 `chickreomte-cli` / `chickreomte-svr`。The current handshake protocol is v2 and is not compatible with older clients; upgrade the relay and every client together.
+当前握手协议为 v3，与旧客户端不兼容。v3 为 VNC 剪贴板响应增加了 `response` 标记，用于区分同一数值请求 ID 的读取与写入。升级时请同时更新中继和所有客户端；不要混用旧版与新版的 `chickreomte-cli` / `chickreomte-svr`。The current handshake protocol is v3 and is not compatible with older clients; v3 adds a `response` flag to VNC clipboard replies so reads and writes with the same numeric request ID can be distinguished. Upgrade the relay and every client together.
 
 历史版本的命令与兼容性信息见 [CHANGELOG](../CHANGELOG.md)，不能直接用作当前安装步骤。项目采用 [MIT License](../LICENSE)，允许商业使用；仅在已获得授权的设备上部署。

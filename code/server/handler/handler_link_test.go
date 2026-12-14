@@ -71,6 +71,30 @@ func newLinkHandler(t *testing.T) (*Handler, *client, *client, *recordedConn) {
 	return h, a, b, bConn
 }
 
+func TestReplyConnectErrorSendsFailure(t *testing.T) {
+	serverRaw, clientRaw := net.Pipe()
+	h := New(&global.Configure{WriteTimeout: time.Second})
+	cli := h.clis.new("a", network.NewConn(serverRaw))
+	reader := network.NewConn(clientRaw)
+	t.Cleanup(func() {
+		cli.conn.Close()
+		reader.Close()
+	})
+	go h.replyConnectError(cli, &network.Msg{
+		XType: network.Msg_connect_req, From: "a", To: "missing", LinkId: "link-1",
+	}, errClientNotFound)
+	msg, _, err := reader.ReadMessage(time.Second)
+	if err != nil {
+		t.Fatalf("read connect error: %v", err)
+	}
+	if msg.GetXType() != network.Msg_connect_rep || msg.GetLinkId() != "link-1" {
+		t.Fatalf("unexpected reply: %v", msg)
+	}
+	if rep := msg.GetCrep(); rep == nil || rep.GetOk() || rep.GetMsg() == "" {
+		t.Fatalf("unexpected connect response: %v", rep)
+	}
+}
+
 func TestGetClientDoesNotFallBackToGlobalLookup(t *testing.T) {
 	h, a, b, _ := newLinkHandler(t)
 	c, _ := newHandlerClient(t, h, "c")

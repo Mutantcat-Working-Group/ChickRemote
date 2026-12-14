@@ -21,20 +21,24 @@ func TestSetClipboardReassemblesBeforeForwarding(t *testing.T) {
 	}
 	writes := make(chan *vncnetwork.VncMsg, 4)
 	p := &Process{chWrite: writes}
-	for i, chunk := range chunks {
+	forwarded := make(chan *vncnetwork.VncMsg, 1)
+	go func() {
+		msg := <-writes
+		forwarded <- msg
+		p.clipboardMu.Lock()
+		ackCh := p.clipboardAckWaiters[msg.GetClipboard().GetRequestId()]
+		p.clipboardMu.Unlock()
+		if ackCh != nil {
+			ackCh <- &vncnetwork.ClipboardData{Ack: true, RequestId: msg.GetClipboard().GetRequestId()}
+		}
+	}()
+	for _, chunk := range chunks {
 		if err := p.SetClipboard(chunk); err != nil {
 			t.Fatal(err)
 		}
-		if i < len(chunks)-1 {
-			select {
-			case <-writes:
-				t.Fatal("incomplete clipboard item was forwarded")
-			default:
-			}
-		}
 	}
 	select {
-	case msg := <-writes:
+	case msg := <-forwarded:
 		item := msg.GetClipboard()
 		if !item.GetSet() || item.GetXType() != vncnetwork.ClipboardData_file || item.GetName() != "sample.bin" {
 			t.Fatalf("unexpected clipboard message: %v", item)
@@ -54,11 +58,15 @@ func TestSetClipboardWaitsForMatchingAcknowledgment(t *testing.T) {
 	}
 	chunks[0].RequestId = 42
 	writes := make(chan *vncnetwork.VncMsg, 1)
-	acks := make(chan *vncnetwork.ClipboardData, 1)
-	p := &Process{chWrite: writes, chClipboardAck: acks}
+	p := &Process{chWrite: writes}
 	go func() {
 		msg := <-writes
-		acks <- &vncnetwork.ClipboardData{Ack: true, RequestId: msg.GetClipboard().GetRequestId()}
+		p.clipboardMu.Lock()
+		ackCh := p.clipboardAckWaiters[msg.GetClipboard().GetRequestId()]
+		p.clipboardMu.Unlock()
+		if ackCh != nil {
+			ackCh <- &vncnetwork.ClipboardData{Ack: true, RequestId: msg.GetClipboard().GetRequestId()}
+		}
 	}()
 	if err := p.SetClipboard(chunks[0]); err != nil {
 		t.Fatal(err)
@@ -67,22 +75,27 @@ func TestSetClipboardWaitsForMatchingAcknowledgment(t *testing.T) {
 
 func TestGetClipboardMatchesRequestID(t *testing.T) {
 	writes := make(chan *vncnetwork.VncMsg, 1)
-	responses := make(chan *vncnetwork.ClipboardData, 2)
-	p := &Process{chWrite: writes, chClipboard: responses}
-	responses <- &vncnetwork.ClipboardData{Set: true, RequestId: 99, XType: vncnetwork.ClipboardData_text}
-	responses <- &vncnetwork.ClipboardData{
-		Set: true, RequestId: 7, XType: vncnetwork.ClipboardData_text,
-		Payload: &vncnetwork.ClipboardData_Data{Data: "expected"},
-	}
+	p := &Process{chWrite: writes}
+	go func() {
+		request := <-writes
+		if request.GetClipboard().GetRequestId() != 7 {
+			t.Errorf("request ID was not forwarded: %d", request.GetClipboard().GetRequestId())
+		}
+		p.clipboardMu.Lock()
+		responseCh := p.clipboardWaiters[request.GetClipboard().GetRequestId()]
+		p.clipboardMu.Unlock()
+		if responseCh != nil {
+			responseCh <- &vncnetwork.ClipboardData{
+				Set: true, RequestId: 7, XType: vncnetwork.ClipboardData_text,
+				Payload: &vncnetwork.ClipboardData_Data{Data: "expected"},
+			}
+		}
+	}()
 	item, err := p.GetClipboard(7)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(item.Data) != "expected" {
 		t.Fatalf("unexpected response: %q", item.Data)
-	}
-	request := <-writes
-	if request.GetClipboard().GetRequestId() != 7 {
-		t.Fatal("request ID was not forwarded")
 	}
 }

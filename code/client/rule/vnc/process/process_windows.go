@@ -91,8 +91,6 @@ func createWorker(name, confDir string, tk windows.Token, showCursor bool) (*Pro
 	var p Process
 	p.chWrite = make(chan *vncnetwork.VncMsg)
 	p.chImage = make(chan *vncnetwork.ImageData)
-	p.chClipboard = make(chan *vncnetwork.ClipboardData, 8)
-	p.chClipboardAck = make(chan *vncnetwork.ClipboardData, 8)
 	port, err := p.listenAndServe()
 	if err != nil {
 		return nil, err

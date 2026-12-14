@@ -162,6 +162,12 @@ var page = {
         if (!page.ws) {
             return;
         }
+        // With automatic clipboard sync the paste handler forwards the text
+        // and injects Ctrl/Cmd+V after the remote clipboard is ready. Sending
+        // the user's own Ctrl+V here as well would paste twice.
+        if (e.which === 86 && (e.ctrlKey || e.metaKey) && $('#auto-clipboard').prop('checked')) {
+            return;
+        }
         var key = '';
         if ((e.which >= 65 && e.which <= 90) || // a-z
             (e.which >= 48 && e.which <= 57)) { // 0-9
@@ -358,6 +364,12 @@ var page = {
         $('#info').text(str);
     },
     closed: function() {
+        if (page.pendingPastes) {
+            Object.keys(page.pendingPastes).forEach(function(request) {
+                clearTimeout(page.pendingPastes[request]);
+            });
+            page.pendingPastes = {};
+        }
         $('#closed').css('display', 'inline-block');
         $('#info').css('display', 'none');
     },

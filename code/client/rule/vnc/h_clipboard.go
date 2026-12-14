@@ -19,11 +19,14 @@ import (
 const clipboardHTTPTimeout = 6 * time.Second
 
 func (v *VNC) dispatchClipboard(chunk *network.VncClipboard) {
-	if chunk == nil {
+	if chunk == nil || !chunk.GetResponse() {
 		return
 	}
 	v.clipboardMu.Lock()
-	responses := v.clipboardWaiters[chunk.GetRequestId()]
+	responses := v.clipboardGetWaiters[chunk.GetRequestId()]
+	if chunk.GetAck() {
+		responses = v.clipboardSetWaiters[chunk.GetRequestId()]
+	}
 	v.clipboardMu.Unlock()
 	if responses == nil {
 		return
@@ -56,26 +59,21 @@ func (v *VNC) getClipboard(conn *conn.Conn, w http.ResponseWriter, r *http.Reque
 	requestID := v.clipboardRequestID.Add(1)
 	responses := make(chan *network.VncClipboard, 1024)
 	v.clipboardMu.Lock()
-	if v.clipboardWaiters == nil {
-		v.clipboardWaiters = make(map[uint64]chan *network.VncClipboard)
+	if v.clipboardGetWaiters == nil {
+		v.clipboardGetWaiters = make(map[uint64]chan *network.VncClipboard)
 	}
-	v.clipboardWaiters[requestID] = responses
+	v.clipboardGetWaiters[requestID] = responses
 	v.clipboardMu.Unlock()
 	defer func() {
 		v.clipboardMu.Lock()
-		delete(v.clipboardWaiters, requestID)
+		delete(v.clipboardGetWaiters, requestID)
 		v.clipboardMu.Unlock()
 	}()
 	if _, err := conn.SendVNCClipboardRequest(link.target, link.id, requestID); err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
-	v.Lock()
-	if v.clipboardTransfers == nil {
-		v.clipboardTransfers = network.NewVNCClipboardAssembler()
-	}
-	assembler := v.clipboardTransfers
-	v.Unlock()
+	assembler := network.NewVNCClipboardAssembler()
 	timer := time.NewTimer(clipboardHTTPTimeout)
 	defer timer.Stop()
 	for {
@@ -206,14 +204,14 @@ func (v *VNC) setClipboard(conn *conn.Conn, w http.ResponseWriter, r *http.Reque
 	requestID := v.clipboardRequestID.Add(1)
 	responses := make(chan *network.VncClipboard, 1)
 	v.clipboardMu.Lock()
-	if v.clipboardWaiters == nil {
-		v.clipboardWaiters = make(map[uint64]chan *network.VncClipboard)
+	if v.clipboardSetWaiters == nil {
+		v.clipboardSetWaiters = make(map[uint64]chan *network.VncClipboard)
 	}
-	v.clipboardWaiters[requestID] = responses
+	v.clipboardSetWaiters[requestID] = responses
 	v.clipboardMu.Unlock()
 	defer func() {
 		v.clipboardMu.Lock()
-		delete(v.clipboardWaiters, requestID)
+		delete(v.clipboardSetWaiters, requestID)
 		v.clipboardMu.Unlock()
 	}()
 	if err := conn.SendVNCClipboardResponse(link.target, link.id, requestID, item); err != nil {

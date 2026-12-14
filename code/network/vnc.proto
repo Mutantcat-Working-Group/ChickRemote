@@ -79,4 +79,5 @@ message vnc_clipboard {
     string error = 19;
     bool ack = 20;
     string paste_key = 21;
+    bool response = 22; // true when this message answers request_id
 }

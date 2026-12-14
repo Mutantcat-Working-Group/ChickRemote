@@ -11,7 +11,7 @@ import (
 	"org.mutantcat.chickreomte/code/server/global"
 )
 
-const testHandshakeProtocol = uint32(2)
+const testHandshakeProtocol = network.HandshakeProtocol
 
 type handshakeResult struct {
 	id  string

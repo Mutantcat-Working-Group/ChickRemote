@@ -24,6 +24,33 @@ import (
 
 var upgrader = websocket.Upgrader{}
 
+type wsMessageConn interface {
+	SetWriteDeadline(time.Time) error
+	WriteMessage(int, []byte) error
+	ReadMessage() (int, []byte, error)
+}
+
+// wsWriter serializes writes to a Gorilla websocket. Gorilla permits only one
+// concurrent writer; VNC frames and clipboard results are produced by different
+// goroutines.
+type wsWriter struct {
+	mu   sync.Mutex
+	conn wsMessageConn
+}
+
+func (w *wsWriter) readMessage() (int, []byte, error) {
+	return w.conn.ReadMessage()
+}
+
+func (w *wsWriter) write(messageType int, data []byte) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_ = w.conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	err := w.conn.WriteMessage(messageType, data)
+	_ = w.conn.SetWriteDeadline(time.Time{})
+	return err
+}
+
 // WS websocket handler
 func (v *VNC) WS(conn *conn.Conn, w http.ResponseWriter, r *http.Request) {
 	id := strings.TrimPrefix(r.URL.Path, "/ws/")
@@ -42,24 +69,25 @@ func (v *VNC) WS(conn *conn.Conn, w http.ResponseWriter, r *http.Request) {
 	defer link.Close(true)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	writer := &wsWriter{conn: local}
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer local.Close()
 		defer cancel()
 		defer wg.Done()
-		v.remoteRead(ctx, ch, local)
+		v.remoteRead(ctx, ch, writer)
 	}()
 	go func() {
 		defer local.Close()
 		defer cancel()
 		defer wg.Done()
-		v.localRead(ctx, local, link)
+		v.localRead(ctx, writer, link)
 	}()
 	wg.Wait()
 }
 
-func (v *VNC) remoteRead(ctx context.Context, ch <-chan *network.Msg, local *websocket.Conn) {
+func (v *VNC) remoteRead(ctx context.Context, ch <-chan *network.Msg, local *wsWriter) {
 	defer utils.Recover("remoteRead")
 	for {
 		var msg *network.Msg
@@ -78,9 +106,7 @@ func (v *VNC) remoteRead(ctx context.Context, ch <-chan *network.Msg, local *web
 				logging.Error("drop invalid vnc image: %v", err)
 				continue
 			}
-			local.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			err = replyImage(local, msg.GetVimg(), data, len(msg.GetVimg().GetData()))
-			local.SetWriteDeadline(time.Time{})
 			if err != nil {
 				logging.Error("write vnc image: %v", err)
 				return
@@ -94,7 +120,7 @@ func (v *VNC) remoteRead(ctx context.Context, ch <-chan *network.Msg, local *web
 	}
 }
 
-func (v *VNC) localRead(ctx context.Context, local *websocket.Conn, link *Link) {
+func (v *VNC) localRead(ctx context.Context, local *wsWriter, link *Link) {
 	defer utils.Recover("localRead")
 	for {
 		select {
@@ -102,7 +128,7 @@ func (v *VNC) localRead(ctx context.Context, local *websocket.Conn, link *Link) 
 			return
 		default:
 		}
-		_, data, err := local.ReadMessage()
+		_, data, err := local.readMessage()
 		if err != nil {
 			logging.Error("local read: %v", err)
 			return
@@ -129,9 +155,7 @@ func (v *VNC) localRead(ctx context.Context, local *websocket.Conn, link *Link) 
 			result := link.clipboardEvent(data)
 			encoded, err := json.Marshal(result)
 			if err == nil {
-				local.SetWriteDeadline(time.Now().Add(10 * time.Second))
-				err = local.WriteMessage(websocket.TextMessage, encoded)
-				local.SetWriteDeadline(time.Time{})
+				err = local.write(websocket.TextMessage, encoded)
 			}
 			if err != nil {
 				logging.Error("write clipboard result: %v", err)
@@ -198,7 +222,7 @@ func dumpImage(img image.Image) {
 	}
 }
 
-func replyImage(conn *websocket.Conn, msg *network.VncImage, data []byte, srcSize int) error {
+func replyImage(conn *wsWriter, msg *network.VncImage, data []byte, srcSize int) error {
 	info := msg.GetXInfo()
 	buf := make([]byte, len(data)+28)
 	binary.BigEndian.PutUint32(buf, info.GetScreenWidth())
@@ -209,5 +233,5 @@ func replyImage(conn *websocket.Conn, msg *network.VncImage, data []byte, srcSiz
 	binary.BigEndian.PutUint32(buf[20:], info.GetRectHeight())
 	binary.BigEndian.PutUint32(buf[24:], uint32(srcSize))
 	copy(buf[28:], data)
-	return conn.WriteMessage(websocket.BinaryMessage, buf)
+	return conn.write(websocket.BinaryMessage, buf)
 }
