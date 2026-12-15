@@ -99,6 +99,10 @@ jobs:
         env:
           TARGET_TRIPLE: ${{ matrix.target }}
         run: npm run prepare:sidecar
+      - name: Build native smoke client
+        if: matrix.target && runner.os == 'macOS' && matrix.target != 'x86_64-apple-darwin'
+        working-directory: desktop
+        run: npm run prepare:sidecar
       - name: Build relay server
         working-directory: desktop
         run: node scripts/server-artifact.mjs
