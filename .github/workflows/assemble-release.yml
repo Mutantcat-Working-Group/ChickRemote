@@ -1,0 +1,96 @@
+name: Assemble release
+
+# Recovery path for a release whose platform jobs completed in different
+# workflow runs (for example when a hosted macOS runner was cancelled after
+# waiting in the queue). Collects each platform artifact from the run that
+# produced it, verifies the complete set, and publishes the normal release
+# assets and checksum manifests.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish
+        required: true
+        type: string
+      windows_linux_run:
+        description: Run with windows-x64, windows-arm64, linux-x64 and linux-aarch64
+        required: true
+        type: string
+      macos_x64_run:
+        description: Run with the macOS x64 artifact
+        required: true
+        type: string
+      macos_arm64_run:
+        description: Run with the macOS arm64 artifact
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download platform artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          WIN_LINUX_RUN: ${{ inputs.windows_linux_run }}
+          MACOS_X64_RUN: ${{ inputs.macos_x64_run }}
+          MACOS_ARM64_RUN: ${{ inputs.macos_arm64_run }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          gh run download "$WIN_LINUX_RUN" -n ChickReomte-windows-x64 -D artifacts/windows-x64
+          gh run download "$WIN_LINUX_RUN" -n ChickReomte-windows-arm64 -D artifacts/windows-arm64
+          gh run download "$WIN_LINUX_RUN" -n ChickReomte-linux-x64 -D artifacts/linux-x64
+          gh run download "$WIN_LINUX_RUN" -n ChickReomte-linux-aarch64 -D artifacts/linux-aarch64
+          gh run download "$MACOS_X64_RUN" -n ChickReomte-macos-x64 -D artifacts/macos-x64
+          gh run download "$MACOS_ARM64_RUN" -n ChickReomte-macos-arm64 -D artifacts/macos-arm64
+          cp artifacts/*/* release/
+      - name: Verify all installers, server binaries and checksums
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          cd release
+          test -f "ChickReomte_${version}_windows-x64.exe"
+          test -f "ChickReomte_${version}_windows-arm64.exe"
+          test -f "ChickReomte_${version}_macos-x64.dmg"
+          test -f "ChickReomte_${version}_macos-arm64.dmg"
+          test -f "ChickReomte_${version}_linux-x64.AppImage"
+          test -f "ChickReomte_${version}_linux-aarch64.AppImage"
+          for archive in windows-x64 windows-arm64 macos-x64 macos-arm64 linux-x64 linux-aarch64; do
+            test -f "ChickReomte_${version}_${archive}.tar.gz"
+          done
+          for platform in windows-x64 windows-arm64 macos-x64 macos-arm64 linux-x64 linux-aarch64; do
+            ext=""
+            case "$platform" in windows-*) ext=".exe" ;; esac
+            test -f "chickreomte-svr_${version}_${platform}${ext}"
+            test -f "chickreomte-svr_${version}_${platform}${ext}.sha256"
+          done
+          for file in ./*.sha256; do cat "$file"; done > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          md5sum ./ChickReomte_*.exe ./ChickReomte_*.dmg ./ChickReomte_*.AppImage ./ChickReomte_*.tar.gz > MD5SUMS.txt
+          sha1sum ./ChickReomte_*.exe ./ChickReomte_*.dmg ./ChickReomte_*.AppImage ./ChickReomte_*.tar.gz > SHA1SUMS.txt
+          for file in chickreomte-svr_*; do
+            case "$file" in *.sha256) continue ;; esac
+            md5sum "$file" >> MD5SUMS.txt
+            sha1sum "$file" >> SHA1SUMS.txt
+          done
+      - name: Publish complete release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --verify-tag --draft --title "ChickReomte $TAG" --notes-file docs/release-notes.md
+          fi
+          gh release upload "$TAG" release/ChickReomte_* release/chickreomte-svr_* release/SHA256SUMS.txt release/MD5SUMS.txt release/SHA1SUMS.txt --clobber
+          gh release edit "$TAG" --draft=false --latest
