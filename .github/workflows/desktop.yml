@@ -16,6 +16,11 @@ jobs:
     name: ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
+    concurrency:
+      # Two macOS jobs share the same Intel runner pool. Serialize them so the
+      # second one does not sit in the hosted-runner queue until it is cancelled.
+      group: ${{ startsWith(matrix.platform, 'macos-') && 'macos-intel-build' || matrix.platform }}
+      cancel-in-progress: false
     strategy:
       fail-fast: false
       matrix:
