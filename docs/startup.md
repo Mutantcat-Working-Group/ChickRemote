@@ -83,6 +83,31 @@ dashboard:
 
 `dashboard.token`（兼容字段名 `dashboard_token`）为管理面板、规则 HTTP/WS 入口提供 token/cookie 认证。非回环监听且 token 为空时会拒绝启动；回环监听允许空 token 仅用于旧配置兼容，不等于身份认证。`allowed_hosts` 用于限制 Host 请求头，`debug` 仅应用于本地排障。
 
+## 无证书直连（关闭 TLS）
+
+仓库示例默认关闭 TLS。服务端显式写 `tls.enabled: false`，客户端写 `ssl.enabled: false`：
+
+```yaml
+# server.yaml
+tls:
+  enabled: false
+```
+
+```yaml
+# local.yaml / remote.yaml
+ssl:
+  enabled: false
+  insecure: false
+```
+
+关闭后中继直接使用明文 TCP，不需要证书，适合本机测试或已经由 VPN/frp 保护的链路。暴露在不可信网络时，远程桌面画面、键盘和剪贴板内容不会由 ChickRemote 加密。
+
+兼容规则：
+
+- 服务端省略整个 `tls` 段时，只有 `key` 和 `crt` 同时存在才启用 TLS；只写其中一个会拒绝启动。显式 `tls.enabled: false` 可以关闭已有证书的配置。
+- 客户端省略 `ssl` 段等价于 `enabled: false`、`insecure: false`；旧配置不需要修改。
+- `ssl.insecure: true` 只用于自签证书跳过校验，不能替代“关闭 TLS”。
+
 ## TLS 配置
 
 在服务端的 `conf/server.yaml` 中配置证书和私钥的实际绝对路径：

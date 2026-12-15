@@ -10,6 +10,12 @@ listen: 6154 # 监听端口号
 #     - remote
 #   remote:
 #     - local
+# 无证书直连：显式关闭 TLS，客户端保持 ssl.enabled: false。
+# 省略整段 tls 时，服务端会按是否同时提供 key/crt 自动判断，兼容旧配置。
+tls:
+  enabled: false
+# 需要 TLS 时改为 true，并同时配置证书：
 #tls:
+#  enabled: true
 #  key: /dir/to/tls/key/file # tls密钥
 #  crt: /dir/to/tls/crt/file # tls证书

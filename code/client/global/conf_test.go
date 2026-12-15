@@ -168,3 +168,27 @@ func TestExampleConfigurationsUseLoopback(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfTLSDefaultsAndExplicitDisable(t *testing.T) {
+	tests := []struct {
+		name string
+		ssl  string
+		want bool
+	}{
+		{name: "omitted", ssl: "", want: false},
+		{name: "explicit false", ssl: "ssl:\n  enabled: false\n  insecure: false\n", want: false},
+		{name: "explicit true", ssl: "ssl:\n  enabled: true\n  insecure: false\n", want: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "client.yaml")
+			data := "id: test\nsecret: strong-test-secret\ndashboard:\n  enabled: false\n" + tt.ssl
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if got := LoadConf(path).UseSSL; got != tt.want {
+				t.Fatalf("UseSSL = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}

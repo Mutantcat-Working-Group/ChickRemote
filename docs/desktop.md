@@ -35,6 +35,10 @@ Deploy a relay using the [startup guide](startup.md). Use unique device IDs, the
 TLS is enabled with certificate verification. An empty target creates no control rule; a target creates a VNC rule.
 Save, start, and click “远程桌面” to open the session panel inside the desktop app; “在浏览器打开” remains available. The desktop generates a random `dashboard.token`, opens `?token=...`, and embedded pages authenticate with the token query parameter and a same-origin cookie. Exiting the desktop app stops its client; on Unix, a detached watchdog also cleans up the sidecar if the parent is killed. Stop any detached background tasks you started in remote shells before exiting.
 
+无证书直连时，在界面取消勾选“TLS”，或把 `settings.json` 中的 `"tls"` 改为 `false`；中继同时设置 `tls.enabled: false`。不要删除 `"tls"` 字段，桌面配置使用严格反序列化，字段缺失会读取失败。关闭 TLS 后客户端与中继之间是明文 TCP，跨不可信网络请改用受信任证书或 VPN。
+
+For certificate-free plaintext, clear the “TLS” checkbox or set `"tls": false` in `settings.json`, and set `tls.enabled: false` on the relay. Do not delete the `"tls"` field: desktop settings are deserialized strictly and a missing field fails to load. Plaintext TCP is only appropriate on trusted links; use a trusted certificate or VPN across untrusted networks.
+
 配置 / Settings: Tauri `app_data_dir()/settings.json`。共享密钥和 dashboard token 以本机配置文件形式保存，不是系统钥匙串；Unix 目录权限 0700、文件 0600，已有文件也会在写入前重新收紧为 0600。
 日志 / Logs: `engine.log` and `logs/` under the same directory.
 请勿分享包含密钥的配置文件或带 token 的 URL。Do not share settings containing credentials or URLs containing tokens.

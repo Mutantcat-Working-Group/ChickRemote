@@ -1,8 +1,8 @@
 id: remote             # 客户端ID
 server: 127.0.0.1:6154 # 服务器地址
 ssl:
-  enabled: false       # 是否使用tls连接
-  insecure: false      # true会跳过证书校验；生产保持false，私有CA应加入系统信任库
+  enabled: false       # 无证书直连；需与服务端 tls.enabled: false 配套
+  insecure: false      # 仅在使用自签证书时设为 true；无证书直连保持 false
 dashboard: # web面板
   enabled: false # 是否开放dashboard
 #include common.yaml
