@@ -7,6 +7,7 @@
 - 示例配置显式加入 `tls.enabled: false` 和 `ssl.enabled: false`，支持不带证书的明文直连。
 - 文档补充服务端、CLI 客户端和桌面端的 TLS 开关说明及旧配置兼容规则。
 - 新增客户端 TLS 配置测试，覆盖省略、显式关闭和显式开启三种情况。
+- macOS ARM64 安装包改为在 Intel runner 上交叉编译，避免 hosted ARM64 runner 排队超时导致 Release 缺少安装包。
 
 ## 1.1.20261214
 

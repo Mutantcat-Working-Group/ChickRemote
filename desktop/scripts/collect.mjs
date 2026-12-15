@@ -10,7 +10,17 @@ const platform = process.env.ARTIFACT_PLATFORM;
 if (!platform) throw new Error('ARTIFACT_PLATFORM is required');
 const extension = platform.startsWith('windows') ? '.exe' : platform.startsWith('macos') ? '.dmg' : '.AppImage';
 const folder = extension === '.exe' ? 'nsis' : extension === '.dmg' ? 'dmg' : 'appimage';
-const source = `src-tauri/target/release/bundle/${folder}`;
+const target = process.env.TAURI_TARGET;
+const source = target
+  ? `src-tauri/target/${target}/release/bundle/${folder}`
+  : `src-tauri/target/release/bundle/${folder}`;
+// An arm64 installer can be built on an Intel macOS runner, but it cannot be
+// executed there. Signature and image checks still run; only the runtime smoke
+// test is skipped for a cross target.
+const cross = Boolean(target) && process.platform === 'darwin' && (
+  (target.startsWith('aarch64') && process.arch !== 'arm64') ||
+  (target.startsWith('x86_64') && process.arch !== 'x64')
+);
 const files = readdirSync(source).filter(name => name.endsWith(extension));
 if (files.length !== 1) throw new Error(`Expected one installer, got ${files.length}`);
 mkdirSync('artifacts', { recursive: true });
@@ -28,14 +38,18 @@ if (extension === '.dmg') {
       throw new Error('DMG is missing the /Applications shortcut');
     }
     const bin = join(mount, 'ChickReomte.app/Contents/MacOS');
-    execFileSync(join(bin, 'chickreomte-cli'), ['version'], { stdio: 'inherit' });
-    const app = spawn(join(bin, 'chickreomte'), [], { stdio: 'inherit' });
-    const exited = once(app, 'exit');
-    try {
-      await Promise.race([delay(5000), exited.then(([code]) => { throw new Error(`Packaged app exited early: ${code}`); })]);
-    } finally {
-      if (app.exitCode === null) app.kill('SIGTERM');
-      await exited;
+    if (cross) {
+      console.log(`cross target ${target}: skipping packaged runtime smoke test`);
+    } else {
+      execFileSync(join(bin, 'chickreomte-cli'), ['version'], { stdio: 'inherit' });
+      const app = spawn(join(bin, 'chickreomte'), [], { stdio: 'inherit' });
+      const exited = once(app, 'exit');
+      try {
+        await Promise.race([delay(5000), exited.then(([code]) => { throw new Error(`Packaged app exited early: ${code}`); })]);
+      } finally {
+        if (app.exitCode === null) app.kill('SIGTERM');
+        await exited;
+      }
     }
   } finally {
     execFileSync('hdiutil', ['detach', mount], { stdio: 'inherit' });
