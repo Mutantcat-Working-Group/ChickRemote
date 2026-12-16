@@ -84,7 +84,11 @@ func (conn *Conn) connectWithTimeout(timeout time.Duration) error {
 		var mode global.SSLMode
 		dial, mode, err = dialAuto(ctx, dialer, conn.cfg.Server, conn.cfg.SSLInsecure)
 		if err == nil {
-			logging.Info("detected transport: %s", mode)
+			transport := string(mode)
+			if mode == global.SSLPlain {
+				transport = "plaintext"
+			}
+			logging.Info("detected transport: %s", transport)
 		}
 	case global.SSLTLS:
 		tlsConfig := &tls.Config{InsecureSkipVerify: conn.cfg.SSLInsecure}
