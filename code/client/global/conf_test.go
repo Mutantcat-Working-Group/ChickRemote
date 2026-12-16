@@ -192,3 +192,43 @@ func TestLoadConfTLSDefaultsAndExplicitDisable(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadConfSSLModeCompatibility(t *testing.T) {
+	tests := []struct {
+		name string
+		ssl  string
+		want SSLMode
+	}{
+		{name: "legacy enabled", ssl: "ssl:\n  enabled: true\n", want: SSLTLS},
+		{name: "legacy disabled", ssl: "ssl:\n  enabled: false\n", want: SSLPlain},
+		{name: "auto", ssl: "ssl:\n  mode: auto\n", want: SSLAuto},
+		{name: "tls overrides enabled", ssl: "ssl:\n  mode: tls\n  enabled: false\n", want: SSLTLS},
+		{name: "plain overrides enabled", ssl: "ssl:\n  mode: plain\n  enabled: true\n", want: SSLPlain},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "client.yaml")
+			data := "id: test\nsecret: strong-test-secret\ndashboard:\n  enabled: false\n" + tt.ssl
+			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if got := LoadConf(path).SSLMode; got != tt.want {
+				t.Fatalf("SSLMode = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadConfRejectsInvalidSSLMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "client.yaml")
+	data := "id: test\nsecret: strong-test-secret\ndashboard:\n  enabled: false\nssl:\n  mode: sometimes\n"
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if recover() == nil {
+			t.Fatal("invalid SSL mode was accepted")
+		}
+	}()
+	LoadConf(path)
+}

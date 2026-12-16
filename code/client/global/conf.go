@@ -37,11 +37,21 @@ type Rule struct {
 	Configured bool `yaml:"-"`
 }
 
+// SSLMode selects the client transport protocol.
+type SSLMode string
+
+const (
+	SSLAuto  SSLMode = "auto"
+	SSLTLS   SSLMode = "tls"
+	SSLPlain SSLMode = "plain"
+)
+
 // Configure client configure
 type Configure struct {
 	ID                    string
 	Server                string
 	UseSSL                bool
+	SSLMode               SSLMode
 	SSLInsecure           bool
 	Hasher                *hash.Hasher
 	Links                 int
@@ -68,8 +78,9 @@ func LoadConf(dir string) *Configure {
 		Secret         string `yaml:"secret"`
 		DashboardToken string `yaml:"dashboard_token"`
 		SSL            struct {
-			Enabled  bool `yaml:"enabled"`
-			Insecure bool `yaml:"insecure"`
+			Enabled  bool   `yaml:"enabled"`
+			Insecure bool   `yaml:"insecure"`
+			Mode     string `yaml:"mode"`
 		} `yaml:"ssl"`
 		Link struct {
 			ReadTimeout  time.Duration `yaml:"read_timeout"`
@@ -106,6 +117,19 @@ func LoadConf(dir string) *Configure {
 	cfg.Log.Rotate = 7
 	cfg.CodeDir = "./code"
 	runtime.Assert(yaml.Decode(dir, &cfg))
+	mode := SSLMode(cfg.SSL.Mode)
+	if mode == "" {
+		if cfg.SSL.Enabled {
+			mode = SSLTLS
+		} else {
+			mode = SSLPlain
+		}
+	}
+	switch mode {
+	case SSLAuto, SSLTLS, SSLPlain:
+	default:
+		panic(fmt.Sprintf("unsupported ssl.mode: %q", cfg.SSL.Mode))
+	}
 	if len(cfg.Secret) < 16 || cfg.Secret == "0123456789" {
 		panic("secret must be at least 16 bytes and must not use the default placeholder")
 	}
@@ -156,6 +180,7 @@ func LoadConf(dir string) *Configure {
 		ID:                    cfg.ID,
 		Server:                cfg.Server,
 		UseSSL:                cfg.SSL.Enabled,
+		SSLMode:               mode,
 		SSLInsecure:           cfg.SSL.Insecure,
 		Hasher:                hash.New(cfg.Secret, 60),
 		ReadTimeout:           cfg.Link.ReadTimeout,
