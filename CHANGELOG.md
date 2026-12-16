@@ -2,6 +2,11 @@
 
 [中文 README](README.md) | [English README](README.en.md) | [当前部署指南](docs/startup.md)
 
+## Unreleased
+
+- 桌面端新增 TLS 自动判断模式，可在自动、强制 TLS 和强制明文之间切换；自动模式严格校验证书，TLS 失败不会降级为明文，并兼容旧布尔配置。
+- CLI 新增 `ssl.mode: auto | tls | plain`，未设置时继续兼容旧 `ssl.enabled` 配置。
+
 ## 1.1.20261215
 
 - 示例配置显式加入 `tls.enabled: false` 和 `ssl.enabled: false`，支持不带证书的明文直连。

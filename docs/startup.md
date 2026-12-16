@@ -106,6 +106,7 @@ ssl:
 
 - 服务端省略整个 `tls` 段时，只有 `key` 和 `crt` 同时存在才启用 TLS；只写其中一个会拒绝启动。显式 `tls.enabled: false` 可以关闭已有证书的配置。
 - 客户端省略 `ssl` 段等价于 `enabled: false`、`insecure: false`；旧配置不需要修改。
+- 客户端可设置 `ssl.mode: auto | tls | plain`。未设置 `mode` 时继续使用 `ssl.enabled`；设置后 `mode` 优先于 `enabled`，未知取值会拒绝启动。
 - `ssl.insecure: true` 只用于自签证书跳过校验，不能替代“关闭 TLS”。
 
 ## TLS 配置
@@ -128,6 +129,19 @@ ssl:
 ```
 
 将 `relay.example.com` 替换为真实域名，证书名称必须与连接地址匹配。私有 CA 证书应导入客户端系统信任库。`insecure: true` 会跳过证书校验，不只是关闭 SNI，不应作为生产环境自签证书的解决办法。
+
+### 自动判断 TLS
+
+不确定中继当前使用明文还是 TLS 时，可在客户端设置：
+
+```yaml
+server: relay.example.com:6154
+ssl:
+  mode: auto
+  insecure: false
+```
+
+`auto` 在真实 TCP 连接上读取中继首先发送的 6 字节协议帧头：收到有效帧头时按明文处理并保留已读字节；等待 2 秒仍无数据时才尝试 TLS 握手。TLS 使用系统信任库和 SNI，证书、主机名或握手失败都会直接报错，不会自动降级为明文。无法识别的数据会被拒绝。该模式不改变服务端监听方式；需要切换时仍应显式使用 `tls` 或 `plain`。
 
 修改后重启相应进程。TLS 加密和共享密钥握手是不同机制，两者都需要正确配置。
 

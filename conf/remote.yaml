@@ -3,6 +3,7 @@ server: 127.0.0.1:6154 # 服务器地址
 ssl:
   enabled: false       # 无证书直连；需与服务端 tls.enabled: false 配套
   insecure: false      # 仅在使用自签证书时设为 true；无证书直连保持 false
+  # mode: auto         # 自动判断明文/TLS；设置后优先于 enabled
 dashboard: # web面板
   enabled: false # 是否开放dashboard
 #include common.yaml

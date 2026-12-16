@@ -28,16 +28,16 @@ Windows is not Authenticode-signed and may show SmartScreen. Production distribu
 ## 连接 / Connection
 
 先按[部署指南](startup.md)准备中继。各设备使用不同 ID、同一中继和强随机密钥。
-TLS 默认开启并验证证书。目标 ID 留空表示不生成控制规则；填写目标 ID 会创建 VNC 规则。
+TLS 提供“自动判断”“强制 TLS”和“强制明文”三种模式。新配置默认自动判断；目标 ID 留空表示不生成控制规则，填写目标 ID 会创建 VNC 规则。
 保存并启动后，点击“远程桌面”即可在桌面 App 内打开会话面板；需要时也可点击“在浏览器打开”。桌面端会生成随机 `dashboard.token`，入口 URL 使用 `?token=...`，内嵌页面通过 token 查询参数和同源 cookie 携带认证。关闭窗口退出应用会停止其客户端；Unix 父进程被强杀时，独立看门狗也会清理 sidecar。请在退出前关闭远程 Shell 中自行启动的后台任务。
 
 Deploy a relay using the [startup guide](startup.md). Use unique device IDs, the same relay, and a strong per-device secret.
-TLS is enabled with certificate verification. An empty target creates no control rule; a target creates a VNC rule.
+TLS has three modes: auto-detect, force TLS, and force plaintext. New settings default to auto-detect; an empty target creates no control rule, while a target creates a VNC rule.
 Save, start, and click “远程桌面” to open the session panel inside the desktop app; “在浏览器打开” remains available. The desktop generates a random `dashboard.token`, opens `?token=...`, and embedded pages authenticate with the token query parameter and a same-origin cookie. Exiting the desktop app stops its client; on Unix, a detached watchdog also cleans up the sidecar if the parent is killed. Stop any detached background tasks you started in remote shells before exiting.
 
-无证书直连时，在界面取消勾选“TLS”，或把 `settings.json` 中的 `"tls"` 改为 `false`；中继同时设置 `tls.enabled: false`。不要删除 `"tls"` 字段，桌面配置使用严格反序列化，字段缺失会读取失败。关闭 TLS 后客户端与中继之间是明文 TCP，跨不可信网络请改用受信任证书或 VPN。
+无证书直连时，在界面选择“强制明文”，或把 `settings.json` 中的 `"tls"` 改为 `"plain"`；中继同时设置 `tls.enabled: false`。不要删除 `"tls"` 字段，桌面配置使用严格反序列化，字段缺失会读取失败。旧配置中的 `"tls": true` 和 `"tls": false` 仍可读取，分别迁移为 `"tls"` 和 `"plain"`。自动模式严格校验证书，TLS 握手或证书失败不会降级为明文；关闭 TLS 后客户端与中继之间是明文 TCP，跨不可信网络请改用受信任证书或 VPN。
 
-For certificate-free plaintext, clear the “TLS” checkbox or set `"tls": false` in `settings.json`, and set `tls.enabled: false` on the relay. Do not delete the `"tls"` field: desktop settings are deserialized strictly and a missing field fails to load. Plaintext TCP is only appropriate on trusted links; use a trusted certificate or VPN across untrusted networks.
+For certificate-free plaintext, select “Force plaintext” or set `"tls": "plain"` in `settings.json`, and set `tls.enabled: false` on the relay. Do not delete the `"tls"` field: desktop settings are deserialized strictly and a missing field fails to load. Legacy `"tls": true` and `"tls": false` remain readable and migrate to `"tls"` and `"plain"`. Auto mode verifies certificates strictly and never downgrades to plaintext after a TLS or certificate failure. Plaintext TCP is only appropriate on trusted links; use a trusted certificate or VPN across untrusted networks.
 
 配置 / Settings: Tauri `app_data_dir()/settings.json`。共享密钥和 dashboard token 以本机配置文件形式保存，不是系统钥匙串；Unix 目录权限 0700、文件 0600，已有文件也会在写入前重新收紧为 0600。
 日志 / Logs: `engine.log` and `logs/` under the same directory.
