@@ -2,7 +2,7 @@
 
 ## 安装 / Installation
 
-版本 / Version: `1.1.20261215`。标识符 / Identifier: `org.mutantcat.chickreomte`。
+版本 / Version: `1.1.20261216`。标识符 / Identifier: `org.mutantcat.chickreomte`。
 
 | 平台 / Platform | 文件 / File | 要求 / Requirements |
 | --- | --- | --- |
@@ -74,17 +74,17 @@ Linux packaging requires `/usr/bin/xclip`; the AppImage bundles it for clipboard
 Update the version consistently, commit, and push a matching version tag:
 
 ```sh
-git tag v1.1.20261215
+git tag v1.1.20261216
 git push origin main
-git push origin v1.1.20261215
+git push origin v1.1.20261216
 ```
 
 `Desktop packages` 在 push/PR 中验证六个平台（Windows x64/ARM64、macOS x64/ARM64、Linux x64/ARM64），只有版本标签触发 Release。六个平台全部成功后统一上传桌面安装包、六平台 `chickreomte-svr` 服务端二进制及校验和；只有最高版本才设置 Release 的 `latest` 标记。
 The workflow builds all six targets on push/PR; only a version tag publishes a release, after all builds succeed. Only the highest version is marked as the `latest` release.
 Manual dispatch builds artifacts without publishing. Artifact retention is 14 days; release assets persist. 当前握手协议为 v3，升级桌面端时也必须同步升级中继和所有客户端，不能混用旧版二进制。The handshake protocol is v3; upgrade the relay and every client together with the desktop app.
 
-当前公开版本是 `1.1.20261215`。Windows 的 PE/NSIS 16 位数字字段使用 `1.1.2026.1215`，Tauri 内部以 `1.1.2026+1215` 表达。
-The public version is `1.1.20261215`; Windows uses this numeric mapping to avoid overflowing its 16-bit version fields.
+当前公开版本是 `1.1.20261216`。Windows 的 PE/NSIS 16 位数字字段使用 `1.1.2026.1216`，Tauri 内部以 `1.1.2026+1216` 表达。
+The public version is `1.1.20261216`; Windows uses this numeric mapping to avoid overflowing its 16-bit version fields.
 
 ## 容器构建可复现性 / Container Reproducibility
 

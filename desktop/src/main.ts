@@ -12,7 +12,7 @@ const languages = {
 };
 let language: 'zh' | 'en' = localStorage.getItem('language') === 'en' ? 'en' : 'zh';
 let settings: Settings = { id: '', server: '127.0.0.1:6154', secret: '', target: '', tls: 'auto', dashboard_port: 8080, dashboard_token: '' };
-let status: Status = { running: false, ready: false, log: '', version: '1.1.20261215' };
+let status: Status = { running: false, ready: false, log: '', version: '1.1.20261216' };
 let busy = false;
 let view: 'settings' | 'sessions' = 'settings';
 let sessionUrl = '';
