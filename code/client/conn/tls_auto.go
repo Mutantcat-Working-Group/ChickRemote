@@ -34,7 +34,11 @@ func dialAuto(ctx context.Context, dialer *net.Dialer, server string, insecure b
 		return nil, "", err
 	}
 	reader := bufio.NewReader(raw)
-	if err := raw.SetReadDeadline(time.Now().Add(plaintextProbeTimeout)); err != nil {
+	probeDeadline := time.Now().Add(plaintextProbeTimeout)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(probeDeadline) {
+		probeDeadline = deadline
+	}
+	if err := raw.SetReadDeadline(probeDeadline); err != nil {
 		raw.Close()
 		return nil, "", err
 	}

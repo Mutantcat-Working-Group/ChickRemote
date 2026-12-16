@@ -202,3 +202,31 @@ func TestConnectAutoRejectsInvalidFirstPacket(t *testing.T) {
 		t.Fatal("invalid first packet was accepted")
 	}
 }
+
+func TestConnectAutoHonorsShortTimeout(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	accepted := make(chan net.Conn, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err == nil {
+			accepted <- conn
+		}
+	}()
+	c := &Conn{cfg: testClientConfig(listener.Addr().String(), global.SSLAuto, false)}
+	start := time.Now()
+	if err := c.connectWithTimeout(50 * time.Millisecond); err == nil {
+		t.Fatal("stalled auto connect succeeded")
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("auto connect ignored the caller timeout: %v", elapsed)
+	}
+	select {
+	case conn := <-accepted:
+		conn.Close()
+	default:
+	}
+}
