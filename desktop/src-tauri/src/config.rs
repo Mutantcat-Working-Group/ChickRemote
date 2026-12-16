@@ -2,6 +2,56 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TlsMode {
+    Auto,
+    Tls,
+    Plain,
+}
+
+impl Default for TlsMode {
+    fn default() -> Self {
+        Self::Auto
+    }
+}
+
+impl TlsMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Tls => "tls",
+            Self::Plain => "plain",
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for TlsMode {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Wire {
+            Bool(bool),
+            Mode(String),
+        }
+        match Wire::deserialize(deserializer)? {
+            Wire::Bool(true) => Ok(Self::Tls),
+            Wire::Bool(false) => Ok(Self::Plain),
+            Wire::Mode(mode) => match mode.as_str() {
+                "auto" => Ok(Self::Auto),
+                "tls" => Ok(Self::Tls),
+                "plain" => Ok(Self::Plain),
+                _ => Err(serde::de::Error::custom(format!(
+                    "unsupported TLS mode: {mode}"
+                ))),
+            },
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
@@ -9,7 +59,7 @@ pub struct Settings {
     pub server: String,
     pub secret: String,
     pub target: String,
-    pub tls: bool,
+    pub tls: TlsMode,
     pub dashboard_port: u16,
     #[serde(default)]
     pub dashboard_token: String,
@@ -22,7 +72,7 @@ impl Default for Settings {
             server: "127.0.0.1:6154".into(),
             secret: String::new(),
             target: String::new(),
-            tls: true,
+            tls: TlsMode::Auto,
             dashboard_port: 8080,
             dashboard_token: String::new(),
         }
@@ -112,7 +162,7 @@ impl Settings {
             ]
         };
         json!({"id":self.id, "server":self.server, "secret":self.secret,
-            "ssl":{"enabled":self.tls,"insecure":false},
+            "ssl":{"enabled":self.tls != TlsMode::Plain,"insecure":false,"mode":self.tls.as_str()},
             "dashboard":{"enabled":true,"listen":"127.0.0.1","port":self.dashboard_port,"token":self.dashboard_token},
             "link":{"read_timeout":"5s","write_timeout":"5s"},
             "log":{"dir":dir.join("logs"),"size":"10M","rotate":3},
@@ -130,7 +180,7 @@ mod tests {
             server: "localhost:6154".into(),
             secret: "a sufficiently long secret".into(),
             target: "remote".into(),
-            tls: true,
+            tls: TlsMode::Tls,
             dashboard_port: 8080,
             dashboard_token: generate_dashboard_token().unwrap(),
         }
@@ -180,6 +230,57 @@ mod tests {
         settings.ensure_dashboard_token().unwrap();
         assert_eq!(settings.dashboard_token.len(), 64);
         assert!(settings.validate().is_ok());
+    }
+
+    #[test]
+    fn default_tls_mode_is_auto() {
+        assert_eq!(Settings::default().tls, TlsMode::Auto);
+    }
+
+    #[test]
+    fn legacy_boolean_tls_values_migrate() {
+        let tls: Settings = serde_json::from_value(json!({
+            "id": "local",
+            "server": "localhost:6154",
+            "secret": "a sufficiently long secret",
+            "target": "remote",
+            "tls": true,
+            "dashboard_port": 8080
+        }))
+        .unwrap();
+        assert_eq!(tls.tls, TlsMode::Tls);
+        let plain: Settings = serde_json::from_value(json!({
+            "id": "local",
+            "server": "localhost:6154",
+            "secret": "a sufficiently long secret",
+            "target": "remote",
+            "tls": false,
+            "dashboard_port": 8080
+        }))
+        .unwrap();
+        assert_eq!(plain.tls, TlsMode::Plain);
+    }
+
+    #[test]
+    fn string_tls_modes_round_trip() {
+        for mode in [TlsMode::Auto, TlsMode::Tls, TlsMode::Plain] {
+            let mut settings = valid();
+            settings.tls = mode;
+            let value = serde_json::to_value(&settings).unwrap();
+            assert_eq!(value["tls"], mode.as_str());
+            let decoded: Settings = serde_json::from_value(value).unwrap();
+            assert_eq!(decoded.tls, mode);
+        }
+    }
+
+    #[test]
+    fn generated_config_contains_tls_mode() {
+        let mut settings = valid();
+        settings.tls = TlsMode::Auto;
+        let value = settings.engine_config(std::path::Path::new("/tmp"));
+        assert_eq!(value["ssl"]["mode"], "auto");
+        assert_eq!(value["ssl"]["enabled"], true);
+        assert_eq!(value["ssl"]["insecure"], false);
     }
 
     #[test]
