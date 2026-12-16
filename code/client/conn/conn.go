@@ -60,6 +60,16 @@ func (conn *Conn) connect() error {
 	return conn.connectWithTimeout(10 * time.Second)
 }
 
+func (conn *Conn) sslMode() global.SSLMode {
+	if conn.cfg.SSLMode != "" {
+		return conn.cfg.SSLMode
+	}
+	if conn.cfg.UseSSL {
+		return global.SSLTLS
+	}
+	return global.SSLPlain
+}
+
 func (conn *Conn) connectWithTimeout(timeout time.Duration) error {
 	if timeout <= 0 {
 		return errors.New("connect timeout must be positive")
@@ -69,7 +79,14 @@ func (conn *Conn) connectWithTimeout(timeout time.Duration) error {
 	dialer := &net.Dialer{Timeout: timeout}
 	var dial net.Conn
 	var err error
-	if conn.cfg.UseSSL {
+	switch conn.sslMode() {
+	case global.SSLAuto:
+		var mode global.SSLMode
+		dial, mode, err = dialAuto(ctx, dialer, conn.cfg.Server, conn.cfg.SSLInsecure)
+		if err == nil {
+			logging.Info("detected transport: %s", mode)
+		}
+	case global.SSLTLS:
 		tlsConfig := &tls.Config{InsecureSkipVerify: conn.cfg.SSLInsecure}
 		if conn.cfg.SSLInsecure { // preserve the existing no-SNI behavior
 			var rawConn net.Conn
@@ -87,7 +104,7 @@ func (conn *Conn) connectWithTimeout(timeout time.Duration) error {
 			tlsDialer := &tls.Dialer{NetDialer: dialer, Config: tlsConfig}
 			dial, err = tlsDialer.DialContext(ctx, "tcp", conn.cfg.Server)
 		}
-	} else {
+	default:
 		dial, err = dialer.DialContext(ctx, "tcp", conn.cfg.Server)
 	}
 	if err != nil {
